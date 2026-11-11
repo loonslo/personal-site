@@ -229,7 +229,7 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
             assert (out / f"{locale}writing/{slug}/index.html").exists()
         assert not (out / f"{locale}writing/ui-testing-ten-years/index.html").exists()
         feed = (out / f"{locale}feed.xml").read_text(encoding="utf-8")
-        assert feed.count("<entry>") == 6
+        assert feed.count("<entry>") == (6 if locale else 8)
         assert "ui-testing-ten-years" not in feed
     index = (out / "index.html").read_text(encoding="utf-8")
     assert "文章" in index.split("<main")[0]
@@ -243,8 +243,8 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
     assert "写开发过程" in index
     assert 'class="hero__job"' not in index
     hero = index.split('<section class="hero">')[1].split('</section>')[0]
-    assert 'href="/writing/finunity-one-ledger/"' in hero
-    assert "数字为什么对不上" in hero
+    assert 'href="/writing/api-test-agent-data-source/"' in hero
+    assert "OpenAPI" in hero
     assert 'class="scroll"' not in index
     # 个人介绍右侧是 tagline 的两行竖排小字加一方印（背后的月由 CSS 绘制），没有旧版的大题名
     assert _couplet_lines(hero) == ["花看半开", "酒饮微醉"]

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 280" width="100%" height="100%">
+  <defs>
+    <style>
+      :root {
+        --card-bg: #ffffff;
+        --card-stroke: #e2e8f0;
+        --row-blue: #f8fafc;
+        --row-blue-stroke: #e2e8f0;
+        --row-green: #f0fdf4;
+        --row-green-stroke: #dcfce7;
+        --title: #0f172a;
+        --code: #1e293b;
+        --desc: #64748b;
+        --cinnabar: #b5442c;
+        --arrow: #94a3b8;
+        --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", sans-serif;
+        --mono: "SF Mono", Menlo, Monaco, Consolas, "Cascadia Code", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --card-bg: #18191c;
+          --card-stroke: #2a2e39;
+          --row-blue: #1e2430;
+          --row-blue-stroke: #2a3445;
+          --row-green: #16261f;
+          --row-green-stroke: #1f3d30;
+          --title: #f8fafc;
+          --code: #e2e8f0;
+          --desc: #94a3b8;
+          --cinnabar: #e05638;
+          --arrow: #64748b;
+        }
+      }
+      .card { fill: var(--card-bg); stroke: var(--card-stroke); stroke-width: 1; rx: 8px; }
+      .row-blue { fill: var(--row-blue); stroke: var(--row-blue-stroke); stroke-width: 1; rx: 6px; }
+      .row-green { fill: var(--row-green); stroke: var(--row-green-stroke); stroke-width: 1; rx: 6px; }
+      .row-plain { fill: var(--card-bg); stroke: var(--card-stroke); stroke-width: 1; rx: 6px; }
+      .title { font-family: var(--sans); font-size: 15.5px; font-weight: 600; fill: var(--title); }
+      .code { font-family: var(--mono); font-size: 13.5px; font-weight: 600; fill: var(--code); }
+      .desc { font-family: var(--sans); font-size: 13px; fill: var(--desc); }
+      .cinnabar { fill: var(--cinnabar); font-weight: 600; }
+      .line { stroke: var(--arrow); stroke-width: 1.2; fill: none; }
+      .proto { font-family: var(--mono); font-size: 11.5px; fill: var(--desc); text-anchor: middle; }
+    </style>
+  </defs>
+
+  <!-- 左侧：请求载荷卡片 -->
+  <g transform="translate(6, 6)">
+    <rect width="388" height="268" class="card" />
+    <text x="18" y="30" class="title">客户端请求 (Request)</text>
+
+    <!-- system -->
+    <rect x="14" y="48" width="360" height="64" class="row-blue" />
+    <text x="24" y="72" class="code">messages: role = "system"</text>
+    <text x="24" y="95" class="desc">设定规则边界、人设与格式约束（前置生效）</text>
+
+    <!-- user -->
+    <rect x="14" y="120" width="360" height="64" class="row-plain" />
+    <text x="24" y="144" class="code">messages: role = "user"</text>
+    <text x="24" y="167" class="desc">用户实时问题或上下文输入，建议做非空校验</text>
+
+    <!-- params -->
+    <rect x="14" y="192" width="360" height="64" class="row-plain" />
+    <text x="24" y="216" class="code">temperature: 0.0  |  max_tokens</text>
+    <text x="24" y="239" class="desc">设 0 锁定确定性输出，预算控制最大字数</text>
+  </g>
+
+  <!-- 中间：交互连线 -->
+  <g transform="translate(394, 6)">
+    <path d="M 6 104 L 46 104" class="line" />
+    <polyline points="42,100 47,104 42,108" class="line" />
+    <text x="26" y="94" class="proto">POST</text>
+
+    <path d="M 46 174 L 6 174" class="line" />
+    <polyline points="10,170 5,174 10,178" class="line" />
+    <text x="26" y="194" class="proto">200 OK</text>
+  </g>
+
+  <!-- 右侧：响应解析卡片 -->
+  <g transform="translate(446, 6)">
+    <rect width="388" height="268" class="card" />
+    <text x="18" y="30" class="title">核心响应解析 (Response)</text>
+
+    <!-- content -->
+    <rect x="14" y="48" width="360" height="64" class="row-green" />
+    <text x="24" y="72" class="code">choices[0].message.content</text>
+    <text x="24" y="95" class="desc">模型生成的正文回答，直接交付给用户</text>
+
+    <!-- finish_reason -->
+    <rect x="14" y="120" width="360" height="64" class="row-plain" />
+    <text x="24" y="144" class="code">choices[0].finish_reason</text>
+    <text x="24" y="167" class="desc">stop (正常结束)  /  <tspan class="cinnabar">length (超长截断)</tspan></text>
+
+    <!-- usage -->
+    <rect x="14" y="192" width="360" height="64" class="row-plain" />
+    <text x="24" y="216" class="code">usage: prompt_tokens + completion_tokens</text>
+    <text x="24" y="239" class="desc">记入审计日志，对应计费与等待耗时</text>
+  </g>
+</svg>

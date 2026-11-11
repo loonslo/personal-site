@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 180" width="100%" height="100%">
+  <defs>
+    <style>
+      :root {
+        --card-bg: #ffffff;
+        --card-stroke: #e2e8f0;
+        --box-red: #fdf2f2;
+        --box-red-stroke: #fcdada;
+        --box-blue: #f8fafc;
+        --box-blue-stroke: #e2e8f0;
+        --title: #0f172a;
+        --code: #1e293b;
+        --desc: #64748b;
+        --cinnabar: #b5442c;
+        --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", sans-serif;
+        --mono: "SF Mono", Menlo, Monaco, Consolas, "Cascadia Code", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --card-bg: #18191c;
+          --card-stroke: #2a2e39;
+          --box-red: #24181a;
+          --box-red-stroke: #3f2227;
+          --box-blue: #1e2430;
+          --box-blue-stroke: #2a3445;
+          --title: #f8fafc;
+          --code: #e2e8f0;
+          --desc: #94a3b8;
+          --cinnabar: #e05638;
+        }
+      }
+      .card { fill: var(--card-bg); stroke: var(--card-stroke); stroke-width: 1; rx: 8px; }
+      .box-red { fill: var(--box-red); stroke: var(--box-red-stroke); stroke-width: 1; rx: 6px; }
+      .box-blue { fill: var(--box-blue); stroke: var(--box-blue-stroke); stroke-width: 1; rx: 6px; }
+      .title { font-family: var(--sans); font-size: 15.5px; font-weight: 600; fill: var(--title); }
+      .code { font-family: var(--mono); font-size: 13px; fill: var(--code); }
+      .desc { font-family: var(--sans); font-size: 12.5px; fill: var(--desc); }
+      .action-red { font-family: var(--sans); font-size: 13.5px; font-weight: 600; fill: var(--cinnabar); }
+      .action-normal { font-family: var(--sans); font-size: 13.5px; font-weight: 600; fill: var(--title); }
+    </style>
+  </defs>
+
+  <!-- 401 卡片 -->
+  <g transform="translate(6, 6)">
+    <rect width="268" height="168" class="card" />
+    <text x="18" y="30" class="title">401 认证异常</text>
+    <text x="18" y="52" class="code">AuthenticationError</text>
+    <text x="18" y="74" class="desc">Key 错填或欠费，鉴权直接拒绝</text>
+
+    <!-- 决策 -->
+    <rect x="14" y="98" width="240" height="54" class="box-red" />
+    <text x="24" y="121" class="action-red">× 严禁自动重试</text>
+    <text x="24" y="141" class="desc">直接抛出异常并通知人工排查</text>
+  </g>
+
+  <!-- 429 卡片 -->
+  <g transform="translate(286, 6)">
+    <rect width="268" height="168" class="card" />
+    <text x="18" y="30" class="title">429 限流保护</text>
+    <text x="18" y="52" class="code">RateLimitError</text>
+    <text x="18" y="74" class="desc">突发并发超限，触碰流控阈值</text>
+
+    <!-- 决策 -->
+    <rect x="14" y="98" width="240" height="54" class="box-blue" />
+    <text x="24" y="121" class="action-normal">○ 允许退避重试</text>
+    <text x="24" y="141" class="desc">读取 Retry-After，等待 1~2s 重发</text>
+  </g>
+
+  <!-- Timeout 卡片 -->
+  <g transform="translate(566, 6)">
+    <rect width="268" height="168" class="card" />
+    <text x="18" y="30" class="title">Timeout 超时挂起</text>
+    <text x="18" y="52" class="code">APITimeoutError</text>
+    <text x="18" y="74" class="desc">网络抖动或模型长时间无响应</text>
+
+    <!-- 决策 -->
+    <rect x="14" y="98" width="240" height="54" class="box-blue" />
+    <text x="24" y="121" class="action-normal">○ 有界单次重试 / 降级</text>
+    <text x="24" y="141" class="desc">客户端设超时，重试或切备用模型</text>
+  </g>
+</svg>
