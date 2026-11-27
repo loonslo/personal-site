@@ -1,0 +1,8 @@
+[
+  {
+    "slug": "ai-app-engineering",
+    "title": "生产级 AI 应用开发",
+    "summary": "从异步限流、事务锁与测试隔离出发，覆盖流式取消、混合检索、Agent 状态恢复、MCP 鉴权、后台队列、评测门禁与可观测性的 22 篇工程实践。",
+    "project": "langchain-learning"
+  }
+]

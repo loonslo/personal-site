@@ -851,3 +851,7 @@ body:has(.post) { background-image: none; }
 .project .prose > p:has(> img) { max-width: 56em; }
 .prose p > img { display: block; width: auto; max-width: 100%; height: auto; max-height: 720px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper-deep); }
 .prose p > img + em { display: block; max-width: var(--measure); margin-top: var(--s2); color: var(--ink-3); font-size: 14px; font-style: normal; line-height: 1.7; }
+.series-box{max-width:var(--measure);margin-bottom:var(--s5);padding:var(--s4) var(--s5);border:1px solid var(--line);border-radius:6px;background:var(--paper-deep)}
+.series-box a,.chapter-nav strong{color:var(--cinnabar);font-weight:600}
+.chapter-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s4);max-width:var(--measure);margin-top:var(--s7);padding-top:var(--s5);border-top:1px solid var(--line);font-size:14px}
+.chapter-nav a{display:grid;gap:var(--s1)}

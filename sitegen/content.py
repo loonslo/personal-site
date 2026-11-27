@@ -132,6 +132,14 @@ class Project:
 
 
 @dataclass(frozen=True)
+class Series:
+    slug: str
+    title: str
+    summary: str = ""
+    project: str = ""
+
+
+@dataclass(frozen=True)
 class Doc:
     slug: str
     meta: dict[str, str] = field(default_factory=dict)
@@ -150,6 +158,23 @@ class Doc:
     def date(self) -> date | None:
         raw = self.meta.get("date") or self.meta.get("updated")
         return date.fromisoformat(raw) if raw else None
+
+    @property
+    def series(self) -> str:
+        return self.meta.get("series", "").strip()
+
+    @property
+    def order(self) -> int | None:
+        raw = self.meta.get("order", "").strip()
+        return int(raw) if raw else None
+
+    @property
+    def chapter(self) -> str:
+        return self.meta.get("chapter", "").strip()
+
+    @property
+    def is_dev_note(self) -> bool:
+        return self.series == "dev-note"
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -205,7 +230,70 @@ def load_docs(folder: Path) -> list[Doc]:
                 raise ContentError(f"{doc.slug}: updated 必须是 ISO 日期") from exc
             if updated < published:
                 raise ContentError(f"{doc.slug}: updated 不得早于 date")
+        if doc.series and not _SLUG.match(doc.series):
+            raise ContentError(f"{doc.slug}: series 只能用小写字母、数字和连字符：{doc.series!r}")
+        if doc.meta.get("order", "").strip():
+            try:
+                order = doc.order
+            except ValueError as exc:
+                raise ContentError(f"{doc.slug}: order 必须是正整数") from exc
+            if order is None or order < 1:
+                raise ContentError(f"{doc.slug}: order 必须是正整数")
     return sorted(docs, key=lambda d: d.date or date.min, reverse=True)
+
+
+def load_series(path: Path) -> list[Series]:
+    if not path.exists():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ContentError(f"{path}: 顶层必须是数组")
+    items: list[Series] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        where = f"{path} 第 {i + 1} 项"
+        if not isinstance(item, dict):
+            raise ContentError(f"{where}: 必须是对象")
+        slug = item.get("slug", "")
+        title = item.get("title", "")
+        if not isinstance(slug, str) or not _SLUG.match(slug):
+            raise ContentError(f"{where}: slug 只能用小写字母、数字和连字符：{slug!r}")
+        if slug in seen:
+            raise ContentError(f"{where}: slug 重复：{slug}")
+        seen.add(slug)
+        if not isinstance(title, str) or not title.strip():
+            raise ContentError(f"{where}: title 必须是非空字符串")
+        summary = item.get("summary", "")
+        project = item.get("project", "")
+        if not isinstance(summary, str) or not isinstance(project, str):
+            raise ContentError(f"{where}: summary 与 project 必须是字符串")
+        items.append(Series(slug=slug, title=title.strip(), summary=summary.strip(), project=project.strip()))
+    return items
+
+
+def collect_series(posts: list[Doc], configured: list[Series]) -> dict[str, tuple[Series, list[Doc]]]:
+    """按系列收集已构建文章并按篇序排列；dev-note 保留在首页小记分组，不生成系列页。"""
+    grouped: dict[str, list[Doc]] = {}
+    for doc in posts:
+        if doc.series and not doc.is_dev_note:
+            grouped.setdefault(doc.series, []).append(doc)
+    by_slug = {item.slug: item for item in configured}
+    ordered_slugs = [item.slug for item in configured if item.slug in grouped]
+    for slug in grouped:
+        if slug not in by_slug:
+            ordered_slugs.append(slug)
+    result: dict[str, tuple[Series, list[Doc]]] = {}
+    for slug in ordered_slugs:
+        chapters = sorted(
+            grouped[slug],
+            key=lambda d: (d.order if d.order is not None else 10**9, d.date or date.max, d.slug),
+        )
+        info = by_slug.get(slug) or Series(
+            slug=slug,
+            title=chapters[0].meta.get("series_title") or slug,
+        )
+        result[slug] = (info, chapters)
+    return result
 
 
 def load_site(path: Path) -> dict[str, Any]:

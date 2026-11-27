@@ -74,6 +74,7 @@ def build(root: Path = ROOT, out: Path | None = None, drafts: bool = False) -> P
              for p in projects if p.link.type == "page"}
     all_posts = content.load_docs(root / "content" / "writing")
     posts = [d for d in all_posts if drafts or not d.draft]
+    series_defs = content.load_series(root / "content" / "series.json")
     about = content.load_doc(root / "content" / "about.md")
 
     en_root = root / "content" / "en"
@@ -85,11 +86,20 @@ def build(root: Path = ROOT, out: Path | None = None, drafts: bool = False) -> P
                 for p in en_projects if p.link.type == "page"}
     en_all_posts = content.load_docs(en_root / "writing")
     en_posts = [d for d in en_all_posts if drafts or not d.draft]
-    for locale_projects, locale_posts in ((projects, all_posts), (en_projects, en_all_posts)):
+    en_series_defs = content.load_series(en_root / "series.json")
+    for locale_projects, locale_posts, locale_series_defs in (
+        (projects, all_posts, series_defs),
+        (en_projects, en_all_posts, en_series_defs),
+    ):
         slugs = {p.slug for p in locale_projects}
         for doc in locale_posts:
             if doc.meta.get("project") and doc.meta["project"] not in slugs:
                 raise BuildError(f"{doc.slug}: project 不存在：{doc.meta['project']}")
+        for item in locale_series_defs:
+            if item.project and item.project not in slugs:
+                raise BuildError(f"{item.slug}: series.project 不存在：{item.project}")
+    zh_series = content.collect_series(posts, series_defs)
+    en_series = content.collect_series(en_posts, en_series_defs)
     en_about = content.load_doc(en_root / "about.md")
 
     _prepare_output(out)
@@ -106,16 +116,18 @@ def build(root: Path = ROOT, out: Path | None = None, drafts: bool = False) -> P
     if posts:
         zh_paths.add("/writing/")
         zh_paths.update(f"/writing/{d.slug}/" for d in posts)
+        zh_paths.update(f"/writing/series/{slug}/" for slug in zh_series)
     if en_posts:
         en_paths.add("/writing/")
         en_paths.update(f"/writing/{d.slug}/" for d in en_posts)
+        en_paths.update(f"/writing/series/{slug}/" for slug in en_series)
 
     locale_builds = (
-        ("zh", "", site, projects, pages, posts, about, en_paths),
-        ("en", "en", en_site, en_projects, en_pages, en_posts, en_about, zh_paths),
+        ("zh", "", site, projects, pages, posts, zh_series, about, en_paths),
+        ("en", "en", en_site, en_projects, en_pages, en_posts, en_series, en_about, zh_paths),
     )
     paths: list[str] = []
-    for locale, directory, locale_site, locale_projects, locale_pages, locale_posts, locale_about, other_paths in locale_builds:
+    for locale, directory, locale_site, locale_projects, locale_pages, locale_posts, locale_series, locale_about, other_paths in locale_builds:
         locale_root = out / directory if directory else out
         ctx = render.Context(
             site=locale_site,
@@ -130,7 +142,7 @@ def build(root: Path = ROOT, out: Path | None = None, drafts: bool = False) -> P
         )
         locale_prefix = "/en" if locale == "en" else ""
         localize = lambda path: f"{locale_prefix}{path}" if locale_prefix else path
-        _write(locale_root / "index.html", render.home(ctx, locale_projects, locale_posts))
+        _write(locale_root / "index.html", render.home(ctx, locale_projects, locale_posts, locale_series))
         _write(locale_root / "about" / "index.html", render.about_page(ctx, locale_about))
         _write(locale_root / "projects" / "index.html", render.projects_index(ctx, locale_projects))
         paths.extend([localize("/"), localize("/about/"), localize("/projects/")])
@@ -141,10 +153,15 @@ def build(root: Path = ROOT, out: Path | None = None, drafts: bool = False) -> P
                        render.project_page(ctx, project, locale_pages[project.slug], locale_posts))
                 paths.append(localize(route))
         if locale_posts:
-            _write(locale_root / "writing" / "index.html", render.writing_index(ctx, locale_posts))
+            _write(locale_root / "writing" / "index.html", render.writing_index(ctx, locale_posts, locale_series))
             paths.append(localize("/writing/"))
+            for series_slug, (series_obj, chapters) in locale_series.items():
+                _write(locale_root / "writing" / "series" / series_slug / "index.html",
+                       render.series_page(ctx, series_obj, chapters, locale_projects))
+                paths.append(localize(f"/writing/series/{series_slug}/"))
             for doc in locale_posts:
-                _write(locale_root / "writing" / doc.slug / "index.html", render.post_page(ctx, doc, locale_posts, locale_projects))
+                _write(locale_root / "writing" / doc.slug / "index.html",
+                       render.post_page(ctx, doc, locale_posts, locale_projects, locale_series))
                 paths.append(localize(f"/writing/{doc.slug}/"))
             _write(locale_root / "feed.xml", render.atom(ctx, locale_posts))
     sitemap_ctx = render.Context(site=site, show_writing=bool(posts), css_href=css_href,

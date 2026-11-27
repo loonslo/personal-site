@@ -229,7 +229,7 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
             assert (out / f"{locale}writing/{slug}/index.html").exists()
         assert not (out / f"{locale}writing/ui-testing-ten-years/index.html").exists()
         feed = (out / f"{locale}feed.xml").read_text(encoding="utf-8")
-        assert feed.count("<entry>") == (6 if locale else 8)
+        assert feed.count("<entry>") == (6 if locale else 30)
         assert "ui-testing-ten-years" not in feed
     index = (out / "index.html").read_text(encoding="utf-8")
     assert "文章" in index.split("<main")[0]
@@ -633,3 +633,79 @@ def test_markdown_images_only_get_a_size_for_real_local_screenshots() -> None:
     # 不是 PNG 或不存在的文件读不出尺寸
     assert content._png_size(ROOT / "static" / "favicon.svg") is None
     assert content._png_size(ROOT / "static" / "shots" / "nope.png") is None
+
+
+def test_series_validation_rejects_invalid_metadata(tmp_path: Path) -> None:
+    series_path = tmp_path / "series.json"
+    series_path.write_text(json.dumps([{"slug": "Bad_Slug", "title": "x"}]), encoding="utf-8")
+    with pytest.raises(content.ContentError, match="slug"):
+        content.load_series(series_path)
+    series_path.write_text(json.dumps([{"slug": "a", "title": "A"}, {"slug": "a", "title": "B"}]), encoding="utf-8")
+    with pytest.raises(content.ContentError, match="重复"):
+        content.load_series(series_path)
+
+    writing = tmp_path / "writing"
+    writing.mkdir()
+    (writing / "bad-order.md").write_text(
+        "---\ntitle: x\ndate: 2026-11-06\ntype: tutorial\nsummary: s\norder: 0\n---\nbody\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(content.ContentError, match="order"):
+        content.load_docs(writing)
+    (writing / "bad-order.md").write_text(
+        "---\ntitle: x\ndate: 2026-11-06\ntype: tutorial\nsummary: s\nseries: Bad_Series\n---\nbody\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(content.ContentError, match="series"):
+        content.load_docs(writing)
+
+
+def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_path: Path) -> None:
+    out = build.build(ROOT, tmp_path / "dist")
+    series_page = (out / "writing/series/ai-app-engineering/index.html").read_text(encoding="utf-8")
+    assert "生产级 AI 应用开发" in series_page
+    assert "共 22 篇" in series_page
+    assert "https://github.com/loonslo/langchain-learning" in series_page
+
+    chapter_hrefs = re.findall(r'class="post-row" href="(/writing/[^"]+/)"', series_page)
+    assert len(chapter_hrefs) == 22
+    assert chapter_hrefs[0] == "/writing/async-blocking-and-rate-limiting/"
+    assert chapter_hrefs[-1] == "/writing/ai-engineering-adr-and-project-defense/"
+    assert "第 0.1 篇" in series_page and "第 7.2 篇" in series_page
+
+    # 首页：独立文章不被 22 篇挤出，同时给出系列入口，英文页不生成空系列区块
+    home = (out / "index.html").read_text(encoding="utf-8")
+    writing_block = home.split('id="writing"')[1].split('id="series"')[0]
+    assert "/writing/async-blocking-and-rate-limiting/" not in writing_block
+    assert "/writing/testing-to-ai-development/" in writing_block
+    assert 'href="/writing/series/ai-app-engineering/"' in home
+    assert "共 22 篇" in home
+    en_home = (out / "en/index.html").read_text(encoding="utf-8")
+    assert 'id="series"' not in en_home
+
+    # 文章索引：系列与单篇/小记分组展示；sitemap 包含系列目录
+    writing_idx = (out / "writing/index.html").read_text(encoding="utf-8")
+    assert 'href="/writing/series/ai-app-engineering/"' in writing_idx
+    assert "单篇与小记" in writing_idx
+    assert "https://halfopen.dev/writing/series/ai-app-engineering/" in (out / "sitemap.xml").read_text(encoding="utf-8")
+
+    # 章节页上下篇导航与正文转换验证
+    first = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
+    assert 'src="/shots/async-event-loop-blocking.svg"' in first
+    assert (out / "shots/async-event-loop-blocking.svg").is_file()
+    assert "上一篇" not in first
+    assert 'href="/writing/concurrent-expense-transaction-locks/"' in first.split('class="chapter-nav"')[1]
+    assert "$4" not in first and "$2" not in first
+
+    second = (out / "writing/concurrent-expense-transaction-locks/index.html").read_text(encoding="utf-8")
+    nav2 = second.split('class="chapter-nav"')[1].split("</nav>")[0]
+    assert 'href="/writing/async-blocking-and-rate-limiting/"' in nav2
+    assert 'href="/writing/pytest-fixtures-mock-and-testcontainers/"' in nav2
+
+    last = (out / "writing/ai-engineering-adr-and-project-defense/index.html").read_text(encoding="utf-8")
+    nav_last = last.split('class="chapter-nav"')[1].split("</nav>")[0]
+    assert 'href="/writing/ai-production-incident-drills/"' in nav_last
+    assert "下一篇" not in nav_last
+
+    # 全站内部链接、外链相对路径零错误
+    assert checks.check_internal(out, checks.scan_pages(out)) == []
