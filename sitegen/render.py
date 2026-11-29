@@ -99,7 +99,8 @@ _COPY["zh"].update({
     "series_heading": "系列教程", "series_count": "共 {n} 篇", "series_toc": "查看目录",
     "series_start": "从第一篇开始", "series_part": "第 {chapter} 篇", "series_count_label": "篇数",
     "series_chapters": "全部章节", "prev_chapter": "上一篇", "next_chapter": "下一篇",
-    "standalone_heading": "单篇与小记",
+    "standalone_heading": "单篇与小记", "updated_to": "更新至 {date}",
+    "series_latest": "最新", "series_order_desc": "按发布时间倒序",
 })
 _COPY["en"].update({
     "all_products": "All tools & case studies", "live_products": "Online tools", "other_projects": "Case studies & open source",
@@ -111,7 +112,8 @@ _COPY["en"].update({
     "series_heading": "Series", "series_count": "{n} parts", "series_toc": "Full contents",
     "series_start": "Start reading", "series_part": "Part {chapter}", "series_count_label": "Length",
     "series_chapters": "Chapters", "prev_chapter": "Previous", "next_chapter": "Next",
-    "standalone_heading": "Articles & notes",
+    "standalone_heading": "Articles & notes", "updated_to": "Updated {date}",
+    "series_latest": "Latest", "series_order_desc": "Newest first",
 })
 
 
@@ -325,13 +327,20 @@ def _series_cards(series_map: dict[str, tuple[Series, list[Doc]]] | None, ctx: C
     for series, chapters in series_map.values():
         href = ctx.page_href(f"/writing/series/{series.slug}/")
         count = copy["series_count"].format(n=len(chapters))
+        latest = max((d.date for d in chapters if d.date), default=None)
+        updated_text = f' · {_e(copy["updated_to"].format(date=_fmt(latest)))}' if latest else ""
+        latest_doc = max(chapters, key=lambda d: (d.date or date.min, d.order or 0))
+        latest_part = copy["series_part"].format(chapter=latest_doc.chapter or str(len(chapters)))
         summary = f'<p class="post-row__summary">{_e(series.summary)}</p>' if series.summary else ""
         first_href = ctx.page_href(f"/writing/{chapters[0].slug}/")
+        latest_href = ctx.page_href(f"/writing/{latest_doc.slug}/")
         cards.append(
             f'<div class="series-box">'
-            f'<p class="post__date">{_e(copy["series_heading"])} · {_e(count)}</p>'
+            f'<p class="post__date">{_e(copy["series_heading"])} · {_e(count)}{updated_text}</p>'
             f'<h3 class="post-row__title"><a href="{href}">{_e(series.title)}</a></h3>'
             f'{summary}'
+            f'<p class="series-box__latest"><span>{_e(copy["series_latest"])} · {_e(latest_part)}</span>'
+            f'<a href="{latest_href}">{_e(latest_doc.title)}</a></p>'
             f'<p class="section__more"><a class="text-link" href="{href}">{_e(copy["series_toc"])}</a> · '
             f'<a class="text-link" href="{first_href}">{_e(copy["series_start"])}</a></p>'
             f'</div>'
@@ -383,9 +392,12 @@ def home(
     intro = "<br>".join(_e(line) for line in site["intro"].splitlines())
     series_slugs = set(series_map or {})
     notes = [p for p in posts if p.meta.get("series") == "dev-note"]
-    articles = [p for p in posts if p.meta.get("series") != "dev-note" and p.meta.get("series") not in series_slugs]
-    recent = (f'<p class="hero__recent"><span>{_e(copy["recent_article"])}</span>'
-              f'<a href="{ctx.page_href(f"/writing/{articles[0].slug}/")}">{_e(articles[0].title)}</a></p>') if articles else ""
+    non_notes = [p for p in posts if p.meta.get("series") != "dev-note"]
+    articles = [p for p in non_notes if p.meta.get("series") not in series_slugs]
+    latest_post = non_notes[0] if non_notes else (posts[0] if posts else None)
+    recent_date = f' · {_fmt(latest_post.date)}' if latest_post and latest_post.date else ""
+    recent = (f'<p class="hero__recent"><span>{_e(copy["recent_article"])}{recent_date}</span>'
+              f'<a href="{ctx.page_href(f"/writing/{latest_post.slug}/")}">{_e(latest_post.title)}</a></p>') if latest_post else ""
     rows = "".join(_featured_row(i, p, ctx) for i, p in enumerate((p for p in projects if p.featured), 1))
     writing = ""
     if articles:
@@ -419,6 +431,12 @@ def home(
     contact = (f'<section class="section home-contact"><div class="wrap"><h2 class="section__title">{contact_title}</h2><p>{contact_copy}</p>'
                f'<a class="text-link" href="mailto:{_e(site["email"])}">{"发邮件" if ctx.locale == "zh" else "Send an email"} ↗</a> · '
                f'<a class="text-link" href="{ctx.page_href("/about/")}">{"更多关于我" if ctx.locale == "zh" else "More about me"}</a></div></section>')
+    series_latest = max(
+        (d.date for _, chapters in (series_map or {}).values() for d in chapters if d.date),
+        default=date.min,
+    )
+    articles_latest = max((d.date for d in articles if d.date), default=date.min)
+    writing_blocks = f"{series_section}{writing}" if series_latest >= articles_latest else f"{writing}{series_section}"
     body = f"""<div class="home">
 <section class="hero">
   <div class="wrap hero__grid">
@@ -440,7 +458,7 @@ def home(
     <p class="section__more"><a class="text-link" href="{ctx.page_href('/projects/')}">{_e(copy['all_products'])}</a></p>
   </div>
 </section>
-{writing}{series_section}{note_section}{contact}</div>"""
+{writing_blocks}{note_section}{contact}</div>"""
     return layout(ctx, title=site["name"], description=site["description"], path="/", body=body)
 
 
@@ -575,6 +593,7 @@ def series_page(
     latest_html = f'<div><dt>{_e(copy["updated"])}</dt><dd>{_fmt(latest)}</dd></div>' if latest else ""
     lead = f'<p class="page-lead">{_e(series.summary)}</p>' if series.summary else ""
     start_href = ctx.page_href(f"/writing/{chapters[0].slug}/")
+    ordered_chapters = sorted(chapters, key=lambda d: (d.date or date.min, d.order or 0), reverse=True)
     product = next((p for p in (projects or []) if p.slug == series.project), None)
     related = f'<section class="reading-next"><h2>{_e(copy["related_product"])}</h2><ol class="index">{_project_row(1, product, ctx, compact=True)}</ol></section>' if product else ""
     body = f"""
@@ -589,9 +608,12 @@ def series_page(
     </dl>
     <p class="project-actions"><a class="button" href="{start_href}">{_e(copy["series_start"])} →</a></p>
   </header>
-  <section class="products-group">
-    <h2 class="section__title">{_e(copy["series_chapters"])}</h2>
-    {_post_rows(chapters, ctx, show_chapter=True)}
+  <section class="writing-group">
+    <div class="section__head">
+      <h2 class="section__title">{_e(copy["series_chapters"])}</h2>
+      <span class="section__desc">{_e(copy["series_order_desc"])}</span>
+    </div>
+    {_post_rows(ordered_chapters, ctx, show_chapter=True)}
   </section>
   {related}
   <p class="page-back"><a class="text-link" href="{writing_href}">{_e(copy["back_writing"])}</a></p>

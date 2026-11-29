@@ -243,8 +243,8 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
     assert "写开发过程" in index
     assert 'class="hero__job"' not in index
     hero = index.split('<section class="hero">')[1].split('</section>')[0]
-    assert 'href="/writing/api-test-agent-data-source/"' in hero
-    assert "OpenAPI" in hero
+    assert 'href="/writing/ai-engineering-adr-and-project-defense/"' in hero
+    assert "2026.11.27" in hero
     assert 'class="scroll"' not in index
     # 个人介绍右侧是 tagline 的两行竖排小字加一方印（背后的月由 CSS 绘制），没有旧版的大题名
     assert _couplet_lines(hero) == ["花看半开", "酒饮微醉"]
@@ -669,17 +669,20 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
 
     chapter_hrefs = re.findall(r'class="post-row" href="(/writing/[^"]+/)"', series_page)
     assert len(chapter_hrefs) == 22
-    assert chapter_hrefs[0] == "/writing/async-blocking-and-rate-limiting/"
-    assert chapter_hrefs[-1] == "/writing/ai-engineering-adr-and-project-defense/"
+    assert chapter_hrefs[0] == "/writing/ai-engineering-adr-and-project-defense/"
+    assert chapter_hrefs[-1] == "/writing/async-blocking-and-rate-limiting/"
+    assert 'href="/writing/async-blocking-and-rate-limiting/"' in series_page.split('class="project-actions"')[1].split("</p>")[0]
     assert "第 0.1 篇" in series_page and "第 7.2 篇" in series_page
 
-    # 首页：独立文章不被 22 篇挤出，同时给出系列入口，英文页不生成空系列区块
+    # 首页：独立文章不被 22 篇挤出，最近更新的系列排在独立文章前，英文页不生成空系列区块
     home = (out / "index.html").read_text(encoding="utf-8")
-    writing_block = home.split('id="writing"')[1].split('id="series"')[0]
+    assert home.index('id="series"') < home.index('id="writing"')
+    writing_block = home.split('id="writing"')[1].split('</section>')[0]
     assert "/writing/async-blocking-and-rate-limiting/" not in writing_block
     assert "/writing/testing-to-ai-development/" in writing_block
     assert 'href="/writing/series/ai-app-engineering/"' in home
     assert "共 22 篇" in home
+    assert "更新至 2026.11.27" in home
     en_home = (out / "en/index.html").read_text(encoding="utf-8")
     assert 'id="series"' not in en_home
 
