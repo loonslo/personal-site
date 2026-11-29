@@ -141,3 +141,24 @@ def test_root_404_and_product_routes_keep_language_and_indexing_boundaries(tmp_p
             assert (out / (locale + suffix)).is_file()
     assert (out / 'index.html').stat().st_size < 16 * 1024
     assert (out / 'styles.css').stat().st_size < 30 * 1024
+
+
+def test_writing_index_groups_articles_and_dev_notes_cleanly(tmp_path):
+    out = build.build(ROOT, tmp_path / 'dist')
+    zh = (out / 'writing/index.html').read_text(encoding='utf-8')
+    assert 'class="writing-group"' in zh
+    assert '共 30 篇' in zh
+    assert '>角色设定先从几个选择开始<' in zh
+    en = (out / 'en/writing/index.html').read_text(encoding='utf-8')
+    assert '6 articles' in en
+    assert '>Start a character with a few choices<' in en
+    # RSS 仍保留完整标题，不截断前缀
+    assert '开发小记：角色设定先从几个选择开始' in (out / 'feed.xml').read_text(encoding='utf-8')
+
+
+def test_minify_css_preserves_data_uris_and_descendant_pseudo_selectors():
+    css = '/* comment */\n.a :first-child { mask: url("data:image/svg+xml,/*x*/"); color: var(--ink); }\n'
+    minified = build._minify_css(css)
+    assert '/* comment */' not in minified
+    assert '.a :first-child{' in minified
+    assert 'url("data:image/svg+xml,/*x*/")' in minified
