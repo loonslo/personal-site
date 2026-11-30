@@ -3,7 +3,8 @@ project_id: personal-site
 updated: 2026-11-30
 status: active
 overview: 纯静态个人博客与产品导航，记录 AI 应用、软件开发和个人产品的用途及验证过程；支持中英文与单语文章。
-progress: 2026-11-30 完成页面性能、语义与全站版式全面优化并发布上线：压缩 og-image.png（404 KB→198 KB）与图标、为截图生成无损 WebP（减重 20.8%–24.9%）及全站静态资源内容哈希长缓存；补齐 SVG 尺寸与懒加载、语义化 figure/body 类名并移除 CSS :has()；统一全站（含首页）容器宽度为 1120px，精修文章页版式（左缘对齐页眉“半開”，左列 840px 主阅读区 + 80px 间距 + 右列 200px 轻量目录对齐页眉右缘、主副标题层级、去灰底系列条、半月分隔线与无边框行内代码），并新增阅读时长、滚动目录高亮、代码块复制、回到顶部、prefetch 上限及 BlogPosting/BreadcrumbList 结构化数据；99 项 pytest（19.52s）、56 页站内链接检查及 Playwright 1920/1280/390 桌面/手机实测通过；已提交推送 main 触发 halfopen.dev 生产部署并同步部署 personal-site-baikai（Safari/Firefox/真机与外链/禁用词未测）。
+progress: 2026-11-30 同步 ai-app-engineering 最新 22 篇课程大纲（1.1–7.3）：更新 17 篇既有正文、新增 1.1/3.1/6.2/7.2/7.3 共 5 篇并移除 5 篇旧稿（在 vercel.json 配置 301 重定向），转换 3.1/3.2/4.4 公式为可读文本；99 项 pytest（19.29s）、56 页站内链接检查及 Playwright 检查通过，待提交推送与部署线上。
+  同日完成页面性能、语义与全站版式全面优化并发布上线（447cdbc）：压缩 og-image.png（404 KB→198 KB）与图标、生成无损 WebP 及全站静态资源 `?v=` 长缓存；统一全站 1120px 版心与文章页左缘对齐、主副标题层级、去灰底系列条、半月分隔线、无边框行内代码、阅读时长/目录高亮/代码复制及 BlogPosting/BreadcrumbList 结构化数据；halfopen.dev 与 personal-site-baikai 均已 READY（Safari/Firefox/真机与外链/禁用词未测）。
   2026-11-29 从第一性原则重构文章时间顺序与系列展示：首屏「最近写的」取全站最新非小记文章并显示日期，首页按最新更新日期把「系列教程」排在「文章」之前，系列卡片增加更新日期与最新章节直达入口，系列目录页改为按发布时间倒序展示（保留「从第一篇开始」按钮与正文章节正序上下篇）；同时完成文章板块字体与版心精修（已于 c225464 部署上线，本次调整待提交推送并复核线上）。
   2026-11-27 新增文章系列功能（系列目录页、首页分流卡片、章节上下篇导航）并迁移发布 22 篇《生产级 AI 应用开发》教程，本机 95 项 pytest 与 56 页站内链接检查 0 错误通过（未做浏览器视觉检查、外链联网检查与敏感词清单扫描）；拟推送 main 自动部署 halfopen.dev，线上部署结果待核实。
   历史进展：2026-10-30 精选产品卡片排版在隔离环境通过布局检查，证据见产品排版验收记录。2026-11-11 合并了本机排版与文章改动，生产版本待核验。
@@ -18,6 +19,7 @@ progress: 2026-11-30 完成页面性能、语义与全站版式全面优化并�
   Console 收录观察和中国大陆可达性未验证。此前部署与产品业务结果为历史验收。
 next: 补充 Safari/Firefox/真机视觉验收；观察 Google 对新标题与新项目页的收录（2～4 周）；补充小红书主页与 SITE_BLOCKLIST；子站访问计数方式待定（用户决定先不做）；中国大陆网络下的可达性仍待测；用真人做 5 秒与 30 秒测试。
 evidence:
+- docs/acceptance/2026-11-30-course-curriculum-sync.md
 - docs/acceptance/2026-11-30-page-optimization.md
 - docs/acceptance/2026-11-29-chronology-and-series-design.md
 - docs/acceptance/2026-11-28-writing-typography.md
@@ -66,6 +68,10 @@ evidence:
 # 半開个人站 · 项目概览与进度
 
 本页是本项目的概览与进度摘要。更新进度时先核对证据文件及实际验收；任务细节仍以项目原有的 TASKS、ROADMAP 或验收记录为准。只根据有证据的变化修改状态与日期；未验证事项保留“待核实”，不把文件存在或 Git 改动当作完成。
+
+## 2026-11-30 生产级 AI 应用开发课程系列更新（1.1–7.3）
+
+从 `ai-app-engineering` 同步最新 22 篇课程正文（`1.1` 至 `7.3`，新增 5 篇、更新 17 篇、退役 5 篇旧稿并在 `vercel.json` 设 301 重定向），转换 `3.1`/`3.2`/`4.4` 数学公式，更新 [content/series.json](content/series.json) 与 [tests/test_sitegen.py](tests/test_sitegen.py)。`99 passed`、`build.py check` 56 页 0 错误、Playwright 检查 0 错误。详见 [docs/acceptance/2026-11-30-course-curriculum-sync.md](docs/acceptance/2026-11-30-course-curriculum-sync.md)。
 
 ## 2026-11-30 页面性能、语义与阅读体验优化
 

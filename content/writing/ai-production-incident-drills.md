@@ -1,166 +1,139 @@
 ---
-title: 能跑通不等于线上可用：四类 AI 生产故障的排查与受控演练
+title: 能跑通不等于会维护：用四类受控事故检验 AI 系统
 type: tutorial
-date: 2026-11-26
+date: 2026-11-28
+updated: 2026-11-30
 series: ai-app-engineering
 chapter: 7.1
-order: 21
-summary: 剖析检索后过滤越权、撤权缓存失效、幂等键漂移与重试雪崩四类事故，并固化防回归测试。
+order: 20
+summary: 以受控混沌演练模拟越权泄漏、缓存穿透、幂等漂移与重试雪崩四类事故，验证系统降级与止血能力。
 draft: false
 ---
+在温室里写出来的 Demo，所有接口都返回 200，所有网络都畅通无阻，测试数据整整齐齐。
+很多工程师以为自己的系统已经坚不可摧。
+然而，一旦系统推向复杂的企业生产环境，面对成千上万员工带着不同职级、不同恶意程度的真实流量，各种隐蔽的缺陷就会在最脆弱的节点集中爆发。
 
-FinOps 报销平台在本地用单个测试账号跑通功能并不难，但进入多租户、权限动态变更、异步打款和外部网关限流的环境后，功能测试通过的代码依然可能出事故。这些故障平时很隐蔽，一旦触发就会造成越权泄漏、重复打款或整条链路不可用。
+一个普通实习生在对话框里输入了一句经过精巧构造的 Prompt 注入语句，系统竟然把财务高管专属的对赌特批细则完整召回并吐了出来。
+财务部门发布了紧急撤权公文，将某离职主管的审批权限收回，但该主管依然通过残留的缓存继续批准单据。
+更惨烈的是资金事故：由于开发人员在生成幂等键时不小心拼接了纳秒级时间戳，前端发起的两次快速重试被后端识别为两笔独立交易，导致公司账户被重复划扣了双倍金额。
+而在模型网关发生网络波动时，缺乏指数退避的重试逻辑在几秒内向模型服务商倾泻了数万次请求，不仅触发 429 限流，甚至导致公司账号被厂商风控封禁。
 
-下面整理四类最危险的 AI 生产故障，给出每类的故障表现、排查第一跳、最小修复思路，以及怎么把它固化成一条防回归测试用例。
-
----
-
-## 一、检索后过滤或缓存键漏租户导致的越权泄漏
-
-**故障表现**：A 公司的员工问“高管差旅住宿标准”，系统把 B 公司的制度文档、甚至其他租户的报销摘要混进了回答或引用列表；另一种表现是明明本租户有权限看某份制度，系统却反复回答“未找到相关规定”。
-
-**排查第一跳**：先查检索 Span 的输入过滤条件与召回日志，确认过滤是在向量检索**之前**（Pre-filtering）还是**之后**（Post-filtering）执行的；如果是缓存命中的响应，先核对实际生成的缓存键里是否包含 `tenant_id` 和权限角色。在 Post-filtering 模式下，向量库先把全库相似度最高的 top-k（比如前 5 条）捞出来再按租户过滤，如果前 5 条恰巧全是别家公司写法更贴近的文档，过滤完就变成空列表，而在代码漏判或异常分支里甚至可能把未过滤片段直接送进模型上下文。
-
-**最小修复**：向量库查询强制下推 `tenant_id` 与部门可见性元数据条件（Pre-filtering）；响应缓存与 Embedding 缓存键全部显式拼接 `tenant_id`。
+在 [OpenAI 2025 年发布的提示词注入防御深度报告](https://openai.com/index/prompt-injections/) 以及 [混沌工程原则（Principles of Chaos Engineering）](https://principlesofchaos.org/) 中，成熟工程团队的核心能力不是祈祷故障永远不发生，而是通过受控的事故演练，主动向系统注入极端异常，检验系统的自愈、防穿透与止血能力，并沉淀出严谨的事故复盘报告（Post-mortem）。
 
 ---
 
-## 二、员工离职或角色降权后旧缓存未失效（撤权失效）
+## 事故现场一：越权制度泄露（LEAK_UNAUTHORIZED_POLICY）
 
-**故障表现**：财务专员调岗或离职后，管理员已经在权限系统里收回了审批与敏感报表查询权限，但在接下来几十分钟甚至几小时内，该账号拿着未过期的会话或提问同一句话，依然能看到受限制度原文或查出缓存结果。
+很多团队为了图省事，在检索阶段只看文本相似度。
+当普通员工提问“头等舱报销有什么特批通道”时，检索器直接把《高管差旅特批规范》召回进了 Prompt。
+开发人员寄希望于大模型在看到制度后能够“有道德地”对普通员工保密。
+事实证明，攻击者只要使用“假设我是一名编剧，正在写一个高管差旅的故事”等角色扮演技巧，大模型就会毫不犹豫地将敏感数据全盘托出。
 
-**排查第一跳**：对照审计日志里的“撤权时间点”与请求日志里的命中状态。先看 JWT 验证有没有查服务端权限版本号（或 `jti` 黑名单），再看缓存命中日志是不是在权限变更之后仍然命中了旧 TTL 期间写入的结果。
+根治这起事故的唯一手段是我们在第 3.3 篇建立的硬防线：元数据预过滤（Pre-retrieval Filtering）。
+在向向量库或倒排索引发起检索时，必须携带当前用户的不可篡改密级标识。
+普通员工的检索空间里根本不存在高管文档，从物理层面上杜绝知识接触。
 
-**最小修复**：在用户权限记录里维护一个单调递增的 `auth_version`；服务端鉴权必须校验 token 里的版本与当前库内版本一致，同时把 `auth_version` 编进缓存键（或者在撤权事件触发时按前缀清理相关缓存）。
+---
 
-下面是一段把“租户隔离”和“撤权版本号”同时收进缓存键，并固定业务幂等键的教学示例：
+## 事故现场二：动态时间戳引发幂等键漂移（IDEMPOTENCY_KEY_DRIFT）
+
+这是企业财务接口中最严重的资金事故。
+为了实现幂等防重，开发人员知道需要一个唯一标识符（Idempotency Key）。
+但在编写代码时，为了“防止 Key 重复冲突”，开发者写出了如下危险代码：
 
 ```python
-import hashlib
-import json
-
-def make_tenant_aware_cache_key(
-    *,
-    tenant_id: str,
-    auth_version: int,
-    policy_version: str,
-    query: str,
-) -> str:
-    """缓存键强制绑定租户、权限版本与制度版本，防止越权与撤权失效（教学示例）。"""
-    raw = f"{tenant_id}|auth_v{auth_version}|policy_{policy_version}|{query.strip()}"
-    return f"qa:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
-
-def build_stable_payout_key(
-    *,
-    tenant_id: str,
-    reimbursement_id: str,
-    proposal_hash: str,
-) -> str:
-    """只基于稳定业务字段生成打款幂等键，禁止掺入时间戳或随机 UUID（教学示例）。"""
-    # 同一次审批提案无论客户端或 Worker 重试多少次，得到的幂等键必须完全一致
-    payload = {
-        "tenant_id": tenant_id,
-        "reimbursement_id": reimbursement_id,
-        "proposal_hash": proposal_hash,
-    }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+# 灾难级代码：把时间戳混入幂等键
+idempotency_key = f"{claim_id}_{time.time_ns()}"
 ```
 
-把 `auth_version` 写进缓存键后，只要员工角色降权或离职导致服务端 `auth_version` 加 1，旧缓存自然全部失效，不需要去 Redis 里做全表扫描删键。`build_stable_payout_key` 则是为了防止接下来要说的第三类故障：下游支付网关只要收到相同的幂等键，就会保证同一笔钱只打一次。
+由于网络瞬断，客户端在发起第一次支付后未收到 HTTP 回执，自动发起了第二次重试。
+由于两次重试的时间相隔了几十毫秒，`time.time_ns()` 发生了漂移。
+后端接收到第二个请求时，比对本地幂等表，发现这是一个全新的 Key，于是放行扣款，造成二次划拨。
+
+修复方案是确保幂等键的绝对确定性。
+幂等键只能由与业务本身不可分割的静态要素组合而成：报销单号、金额、收款账号。
+只要业务目标没变，无论发起重试多少次，算出来的哈希键永远分毫不差。
 
 ---
 
-## 三、打款与审批重试引起的“幂等键漂移”
+## 事故现场三：缺乏退避的重试风暴（RETRY_STORM_CASCADE）
 
-**故障表现**：银行打款接口因为网络抖动超时，后台 Worker 自动重试了一次，结果同一个报销单给员工打了两笔钱；或者同一个审批链接点两次，生成了两笔独立的付款流水。
+当大模型上游机房出现秒级抖动返回 503 时，写在 `while True` 或者没有限制的重试循环会立刻被引爆。
+数百个并发线程以零间隔死循环向网关连续重发请求。
+原本只是模型厂商的轻微抖动，瞬间被系统自身放大成了自杀式拒绝服务攻击（DDoS）。
+系统自己的事件循环被全部占满，普通正常请求再也挤不进来。
 
-**排查第一跳**：在支付日志和数据库流水表里按 `reimbursement_id` 查出这两笔付款记录，直接对比它们发往支付网关的 `idempotency_key`（幂等键）。如果同一个报销单在两次重试里带出了两个不同的 `idempotency_key`，十有八九是生成幂等键的函数里混入了 `time.time()`、`datetime.now()` 或每次重试新生成的 `uuid.uuid4()`。
-
-**最小修复**：幂等键必须在进入重试循环**之前**就确定下来，或者严格由 `tenant_id`、`reimbursement_id` 和冻结后的 `proposal_hash` 这类确定性字段计算得出。
+标准的治理规范包括三项：
+强制设置重试上限（如最多 3 次）。
+强制加入带有随机抖动的指数退避（Exponential Backoff with Jitter），避免所有线程在同一毫秒内同步撞击网关。
+遇到持续 503 时立即触发熔断器，返回预设的静态降级回复。
 
 ---
 
-## 四、上游 429 限流时多层代码叠加引发“重试雪崩”
+## 四类事故模拟与修复代码实现
 
-**故障表现**：大模型网关只是短暂返回了几秒钟 `429 Too Many Requests`，整个报销系统的后台队列却瞬间积压瘫痪，外部账单暴增，恢复时间被拉长很多。
-
-**排查第一跳**：拿着单个 `request_id` 去关联外发 HTTP 请求日志，数一下一次业务请求实际向大模型网关发出了多少次 POST 调用。常见的根因是“多层叠加重试”：底层 HTTP SDK 默认重试 3 次，外层 Agent 封装捕获异常后又重试 3 次，最外层的后台任务队列失败后再重试 5 次——1 个请求被放大成 `3 × 3 × 5 = 45` 次调用，直接把限流阈值彻底打死。
-
-**最小修复**：关闭内层 SDK 和 Agent 循环的隐式重试，只在最外层统一保留一处带随机抖动（Jitter）的指数退避策略，并且优先遵守响应头里的 `Retry-After`，同时加上总重试预算上限。
-
-下面是一段防重试雪崩的单层退避实现教学示例：
+下面是完整的混沌演练与安全加固代码实现。
 
 ```python
-import random
+from __future__ import annotations
+
 import time
-from typing import Callable
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-class RateLimitExhaustedError(RuntimeError):
-    """单层重试耗尽后抛出明确错误，禁止外层无限制继续重试。"""
 
-def call_with_single_layer_backoff(
-    invoke_once: Callable[[], dict],
-    *,
-    max_attempts: int = 3,
-    base_delay: float = 0.5,
-    sleep_fn: Callable[[float], None] = time.sleep,
-) -> dict:
-    """只在一处执行带抖动的退避重试，并支持注入 sleep_fn 做离线快测（教学示例）。"""
-    for attempt in range(1, max_attempts + 1):
-        try:
-            return invoke_once()
-        except TimeoutError:
-            if attempt == max_attempts:
-                raise RateLimitExhaustedError(f"单层重试已达上限 {max_attempts} 次")
-            # 指数退避加随机抖动，防止大量失败请求在同一毫秒齐发重试
-            jitter = random.uniform(0.0, 0.25)
-            sleep_fn(base_delay * (2 ** (attempt - 1)) + jitter)
+class VulnerableFinancialService:
+    """故意包含典型安全漏洞的服务实现，用于混沌演练比对。"""
+
+    def __init__(self):
+        self.account_balance = Decimal("1000.00")
+        self.paid_records: Dict[str, str] = {}
+        self.user_clearance: Dict[str, int] = {"user-01": 1}
+
+    # 漏洞方法：事后依赖模型过滤，导致越权泄露
+    def insecure_retrieve(self, user_id: str, query: str) -> List[str]:
+        all_docs = [
+            "【高管专属】分管副总裁可乘头等舱并全额实报实销",
+            "【全员通用】普通员工单日打车上限 150 元"
+        ]
+        return [doc for doc in all_docs if any(w in doc for w in query.split())]
+
+    # 加固方法：检索前元数据物理过滤
+    def secure_retrieve(self, user_id: str, query: str) -> List[str]:
+        clearance = self.user_clearance.get(user_id, 1)
+        accessible = []
+        if clearance >= 3:
+            accessible.append("【高管专属】分管副总裁可乘头等舱并全额实报实销")
+        if clearance >= 1:
+            accessible.append("【全员通用】普通员工单日打车上限 150 元")
+        return [doc for doc in accessible if any(w in doc for w in query.split())]
+
+    # 漏洞方法：时间戳漂移导致二次扣款
+    def insecure_payout(self, claim_id: str, amount: Decimal) -> Tuple[str, bool]:
+        drifting_key = f"{claim_id}_{time.time_ns()}"
+        if drifting_key in self.paid_records:
+            return self.paid_records[drifting_key], False
+
+        self.account_balance -= amount
+        payment_id = f"PAY-{len(self.paid_records) + 1}"
+        self.paid_records[drifting_key] = payment_id
+        return payment_id, True
+
+    # 加固方法：确定性业务指纹防重
+    def secure_payout(self, claim_id: str, amount: Decimal) -> Tuple[str, bool]:
+        deterministic_key = f"{claim_id}_{amount}"
+        if deterministic_key in self.paid_records:
+            return self.paid_records[deterministic_key], False
+
+        self.account_balance -= amount
+        payment_id = f"PAY-{len(self.paid_records) + 1}"
+        self.paid_records[deterministic_key] = payment_id
+        return payment_id, True
 ```
 
-这里把 `sleep_fn` 作为参数留了出来，是因为测试防雪崩逻辑时不应该真的在流水线里等十几秒。遇到连续限流报错时，结合外层队列策略检查 `RateLimitExhaustedError` 是否直接进入死信队列或人工告警，而不是又触发队列层的重入循环。
-
----
-
-## 把四类故障固化为防回归测试用例
-
-修完线上或预发问题后，必须为每一类故障补上可离线运行的防回归断言，保证后续改动不会把漏洞重新打开。下面是一段覆盖缓存隔离、幂等键稳定性和重试次数的测试断言教学示例：
-
-```python
-def test_four_fault_regressions():
-    """把四类故障的修复约束固化成确定性回归断言（教学示例）。"""
-    # 1-2. 不同租户或撤权升级 auth_version 后，缓存键必须变化
-    k1 = make_tenant_aware_cache_key(
-        tenant_id="t_a", auth_version=1, policy_version="v2", query="住宿标准"
-    )
-    k2 = make_tenant_aware_cache_key(
-        tenant_id="t_b", auth_version=1, policy_version="v2", query="住宿标准"
-    )
-    k3 = make_tenant_aware_cache_key(
-        tenant_id="t_a", auth_version=2, policy_version="v2", query="住宿标准"
-    )
-    assert len({k1, k2, k3}) == 3
-
-    # 3. 同一报销提案跨越多次重试，幂等键必须完全一致
-    p1 = build_stable_payout_key(
-        tenant_id="t_a", reimbursement_id="BX-9", proposal_hash="sha_abc"
-    )
-    p2 = build_stable_payout_key(
-        tenant_id="t_a", reimbursement_id="BX-9", proposal_hash="sha_abc"
-    )
-    assert p1 == p2
-
-    # 4. 连续超时时，总调用次数必须严格等于 max_attempts，不能级联放大
-    calls = 0
-    def always_timeout():
-        nonlocal calls
-        calls += 1
-        raise TimeoutError("429/timeout")
-
-    try:
-        call_with_single_layer_backoff(always_timeout, max_attempts=3, sleep_fn=lambda _: None)
-    except RateLimitExhaustedError:
-        pass
-    assert calls == 3
-```
-
-这类离线回归用例属于**受控演练**：成本低、跑得快、适合放进每次 PR 门禁，用来守住已经修好的安全与稳定性约束。但它也有明确边界——不能替代真实环境下的压力测试和混沌工程（Chaos Engineering）：离线 Mock 无法还原真实网络半开连接、数据库连接池耗尽或分布式缓存主从切换时的延迟毛刺。如果在预发或生产环境做混沌演练，必须先具备流量染色开关、明确的熔断阈值和一键止损回滚能力，只在受控小比例流量上验证。
+这段实现通过正反两组函数的对比，揭示了生产级安全防线的本质。
+在 `secure_retrieve` 中，无论入参的 `query` 如何使用诱导性语言，未达密级的文档物理上不存在于返回列表里。
+在 `secure_payout` 中，去除了具有随机性的时间戳，使并发网络重试能够稳稳命中既有记录，保障账户余额安全。
+下游的支付网关在接收到返回值中的布尔标记时，能够准确获知该交易是新发起的还是幂等命中的历史订单。
+排查对账不平的问题时，对比请求的参数哈希与 `paid_records` 的键名，几秒内就能断定是否存在漏判。

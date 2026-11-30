@@ -1,168 +1,215 @@
 ---
-title: 为什么搜“条款 T-104”或 PDF 表格总是漏掉？——混合检索、RRF 融合与重排（Rerank）
+title: 为什么搜索报销条款号却找不到制度？——从向量检索到 Hybrid 混合重排与版本失效
 type: tutorial
-date: 2026-11-13
+date: 2026-11-15
+updated: 2026-11-30
 series: ai-app-engineering
-chapter: 2.2
-order: 8
-summary: 保留 PDF 跨页表格结构，结合词法与向量两路召回、RRF 倒数排名融合及重排降级。
+chapter: 3.2
+order: 7
+summary: 结合 BM25 精确匹配与稠密向量语义召回，用 RRF 倒数排序融合与软删除版本治理解决条款漏检与过期污染。
 draft: false
 ---
+做知识库或者问答系统上线之后，很多团队都会遇到一个尴尬的现象。
+业务人员在系统里搜索非常具体的条款号，例如“MEAL-02”或者“发票代码 044002100111”，系统反而给出了一堆语义看似接近但完全不相干的差旅或者日常报销解释。
+而在搜索“晚上肚子饿了吃夜宵给报吗”这种口语时，系统反而能蒙对。
 
-在企业报销知识库里，员工的提问通常分为两种：一种是口语化表达，比如“去上海出差住酒店最多能报多少钱”；另一种则是直接拿着审计意见或系统报错来查精确条款，比如“条款 T-104 具体怎么规定”或者“P0-2026 预算冻结流程”。同时，财务制度里有大量核心数字（如《差旅住宿城市分级标准》）放在多页 PDF 表格里。
+这种现象的原因在于纯向量嵌入模型的特性。
+在向量空间中，“MEAL-02”通常会被切成几个离散的 subword token，它在语义空间里没有丰满的上下文支撑，计算出来的余弦相似度极低。
+相反，词表检索（BM25）对精确字符串具备极强的敏感度。
+但如果我们完全退回到 BM25，口语化表达又会因为关键词不重合而全面扑空。
 
-如果只用纯语义向量检索加上通用纯文本切分，这两类查询很容易同时失灵。
+除了召回精度的矛盾，企业制度还存在更致命的“版本污染”。
+去年公司规定工作餐补贴上限是 30 元，今年发文调整为 50 元。
+如果向量数据库里历史切片没有软删除或者版本隔离，模型就会同时检索出两份相互冲突的条款，导致给员工解答时张冠李戴。
 
----
-
-## 漏检是怎么发生的
-
-### 1. 语义向量对精确编号和专有代号不敏感
-
-双塔结构的 Embedding 模型擅长捕捉“酒店住宿上限”和“差旅房费标准”之间的语义相似性，但对 `T-104`、`P0-2026` 这类内部编号几乎没有先验语义。向量化时，这些字母数字组合容易被周围的常见词（如“报销”“规定”“条款”）稀释，导致包含 `T-104` 的正文块在余弦相似度排序中掉出 Top-K。
-
-### 2. PDF 跨页表格被纯文本提取器切碎
-
-普通 PDF 文本提取工具遇到双栏或表格时，常把单元格按阅读顺序拍扁成一串零散单词；跨页表格在第二页如果没有重复表头，按固定字符切分后，后半页只剩“二类城市 450 500”这样的孤立行，既丢失了列名（淡季/旺季），也不知道最初出自第几页，检索和溯源都会失效。
-
----
-
-## 先修数据源：PDF 按页保留表格 Markdown 与页码
-
-混合检索之前，先把进入索引的文档块格式固定下来。解析 PDF 时，建议按页识别表格区域并转为 Markdown 表格，同时保留 `page_number` 和 `block_type` 元数据；遇到跨页表格时，给续表补齐上一页的表头，尽量保证单个表格切片语义自洽：
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class PdfParsedBlock:
-    chunk_id: str
-    source_id: str
-    page_number: int    # 原 PDF 页码，从 1 开始，用于前端精确溯源
-    block_type: str     # "prose" 或 "table"，区分正文段落与表格块
-    markdown_text: str  # 表格保留为 "| 城市级别 | 淡季上限 | 旺季上限 |" 结构
-
-
-def build_table_chunk_text(
-    title: str,
-    headers: list[str],
-    rows: list[list[str]],
-) -> str:
-    """将跨页或单页 PDF 表格拼装为带表头的 Markdown 块，避免表头与数据行分离。"""
-    # 为每一段表格切片显式带上表名和表头，防止第二页续表失去列名含义
-    header_line = "| " + " | ".join(headers) + " |"
-    sep_line = "| " + " | ".join("---" for _ in headers) + " |"
-    body_lines = ["| " + " | ".join(cell.strip() for cell in row) + " |" for row in rows]
-    return "\n".join([f"表格名称：{title}", header_line, sep_line, *body_lines])
-```
-
-这样处理的权衡是单个表格切片会比普通段落稍长，略微增加每次建索引的字符量，但能保住行列对应关系。下游引用组件拿到 `PdfParsedBlock` 后，可以直接把 `source_id` 和 `page_number` 渲染成“《差旅标准.pdf》第 3 页”。如果线上发现模型把淡旺季数字答反，先按 `chunk_id` 查看 `markdown_text`，就能确认是原始 PDF 表格解析错位，还是后面检索排序没排上来。
+在 [Karpukhin 等人关于稠密检索（DPR）的研究](https://arxiv.org/abs/2004.04906) 以及 [Khattab 与 Zaharia 提出的 ColBERT 后期交互思想](https://arxiv.org/abs/2004.12832) 中，工业界对检索架构达成了共识：单一检索方式无法同时满足精确匹配与语义泛化。
+真正的生产级知识库必须采用稠密与稀疏双路召回，通过倒数排序融合（Reciprocal Rank Fusion, RRF）重排，并配合生命周期版本治理。
 
 ---
 
-## 两路互补召回与 RRF 融合
+## 稠密与稀疏的天然互补
 
-词法检索和向量检索各自覆盖一类问题：
-- **语义向量检索**：负责召回同义改写，比如用“住宿费上限”搜出“酒店房费报销标准”。
-- **BM25 或 PostgreSQL FTS（全文检索）**：负责精确命中词条与编号，只要文档里出现 `T-104` 或 `P0-2026`，就能在词频和逆文档频率打分中排到最前面。
+稀疏检索（如 BM25）擅长捕捉低频词、专有名词、业务单号与代码编号。
+它的匹配依据是字面的精确共现，只要用户输入了准确的“MEAL-02”，倒排索引就能直接定位到对应的文档条目。
 
-把两路结果合并时，不能直接把向量余弦相似度（通常在 `0~1`）和 BM25 分数（无界正实数，可能从几到几十不等）直接相加，因为量纲不同会导致某一路长期压制另一路。工程上常用 **RRF（Reciprocal Rank Fusion，倒数排名融合）**，完全丢弃原始分数绝对值，只看文档在各自列表里的名次：
+稠密检索（Dense Retrieval）依赖预训练语言模型将文本映射到连续向量空间。
+它擅长泛化同义词、口语转述和意图理解。
+当用户提问“晚上在工位加餐有补助吗”，即便制度原文通篇只有“延时误餐补贴”，稠密向量也能凭借高维空间的方向对齐把这条制度捞出来。
+
+把这两路召回结合起来，并不需要把两边的原始分值强行加在一起。
+BM25 的得分上限由文档长度和词频决定，往往是 0 到几十不等的浮点数。
+而向量检索的余弦相似度范围在 -1 到 1 之间。
+两种得分的分布形态完全不同，直接加权平均非常脆弱，权重调高一点或者调低一点都会导致另一路完全失效。
+
+---
+
+## 倒数排序融合（RRF）的工作原理
+
+倒数排序融合（Reciprocal Rank Fusion, RRF）是一种无需得分归一化、只看相对位次的经典算法。
+它的计算公式非常朴素：
 
 ```text
-RRF(d) = Σ 1 / (k + rank_r(d))
+RRF(d) = Σ 1 / (k + r_m(d))   (对各检索通路 m ∈ M 求和)
 ```
 
-其中 `k` 通常取 `60`，用来平滑第一名和第二名之间的差距，同时让两路都排在前列的文档获得更高的叠加分。
+这里的 `M` 代表参与召回的检索通路集合，通常包括 BM25 稀疏路和 Embedding 稠密路。
+`r_m(d)` 代表文档 `d` 在第 `m` 条召回通路里的位次排名，排在第一名则位次为 1。
+`k` 是一个平滑常数，在经典的学术论文和工业实践中通常取 60。
+
+这个常数的作用是平滑顶级位次与次级位次之间的落差。
+如果一个条款在稀疏路排在第 1 名，在稠密路也排在第 1 名，它的得分就是：
+
+```text
+1 / (60 + 1) + 1 / (60 + 1) = 2 / 61 ≈ 0.0328
+```
+
+如果另一篇文档只在一路里拿到了第 1 名，另一路甚至没能进入前列，它的得分就只有大约 0.0164。
+RRF 会天然奖励在多条通路上同时获得好名次的文档，有效压制单一通路的偶发噪点。
+
+---
+
+## 制度切片的版本治理防线
+
+很多知识库之所以报销错账，不是检索模型算不准，而是过期的废弃制度依然停留在数据库里。
+当财务发布《2026 年新版差旅规范》时，如果只是简单把新文档写进去，历史上的《2024 年旧版规范》依然会被向量召回。
+大模型看到两份都在强调“标准”的段落，无法分辨时间效力，很容易把已经废止的低额度报给员工。
+
+在数据结构层面，每一个制度条款都必须附带 `clause_code`（业务条款标识）、`version`（版本序号）与 `is_active`（有效状态标记）。
+当新版本发布时，索引管理器必须提供软删除方法，将该条款编码下小于目标版本的历史切片全部置为 `is_active = False`，并在重新构建检索索引时物理剔除。
+
+---
+
+## 混合检索器与版本治理代码实现
+
+下面是完整的 `HybridRetriever` 实现。
+我们复用上一篇的原生 BM25 检索能力作为稀疏路，同时引入向量检索通路与版本控制逻辑。
 
 ```python
-from collections import defaultdict
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+import sys
+from pathlib import Path
+
+# 复用上一篇的原生分词与 BM25 实现
+sys.path.insert(0, str(Path(__file__).parent.parent / "3.1"))
+from bm25_retriever import BM25Retriever, DocumentChunk, tokenize
 
 
-def rrf_fuse(
-    vector_ranked_ids: list[str],
-    lexical_ranked_ids: list[str],
-    *,
-    k: int = 60,
-) -> list[tuple[str, float]]:
-    """使用倒数排名融合（RRF）合并向量检索与词法检索结果，消除两路分数量纲差异。"""
-    scores: dict[str, float] = defaultdict(float)
+@dataclass
+class PolicyClause:
+    """带版本控制的企业制度条款。"""
+    clause_id: str
+    clause_code: str  # 业务条款号，例如 "MEAL-02"
+    version: int      # 版本序号，例如 1 或 2
+    title: str
+    content: str
+    is_active: bool = True  # 软删除标记，旧版本标记为 False
+    dense_vector: List[float] = field(default_factory=list)
 
-    # 仅依赖排序名次（从 1 开始），不直接比较余弦相似度与 BM25 原始分值
-    for rank, doc_id in enumerate(vector_ranked_ids, start=1):
-        scores[doc_id] += 1.0 / (k + rank)
 
-    for rank, doc_id in enumerate(lexical_ranked_ids, start=1):
-        scores[doc_id] += 1.0 / (k + rank)
+def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
+    """计算两个稠密向量之间的余弦相似度。"""
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot_product / (norm_a * norm_b)
 
-    # 按融合得分从高到低排序，作为后续重排或直接截断的候选池
-    return sorted(scores.items(), key=lambda item: item[1], reverse=True)
+
+class HybridRetriever:
+    """支持多路召回、RRF 融合重排与版本治理的混合检索器。"""
+
+    def __init__(
+        self,
+        clauses: List[PolicyClause],
+        embedding_fn: Optional[Callable[[str], List[float]]] = None,
+        rrf_k: int = 60
+    ):
+        self.all_clauses = clauses
+        self.embedding_fn = embedding_fn
+        self.rrf_k = rrf_k
+        self._refresh_indexes()
+
+    def _refresh_indexes(self) -> None:
+        """根据当前有效条款构建稀疏与稠密索引，自动剔除软删除条目。"""
+        # 仅索引激活状态的最新有效版本
+        self.active_clauses = [c for c in self.all_clauses if c.is_active]
+        self.clause_map = {c.clause_id: c for c in self.active_clauses}
+
+        # 转换为 BM25 切片格式并刷新稀疏倒排索引
+        chunks = [
+            DocumentChunk(
+                chunk_id=c.clause_id,
+                title=f"{c.clause_code} {c.title}",
+                content=c.content,
+                tokens=tokenize(f"{c.clause_code} {c.title} {c.content}")
+            )
+            for c in self.active_clauses
+        ]
+        self.bm25 = BM25Retriever(chunks)
+
+    def deactivate_old_versions(self, clause_code: str, retain_version: int) -> int:
+        """软删除指定条款编码下除 retain_version 以外的旧版本。"""
+        deactivated_count = 0
+        for clause in self.all_clauses:
+            if clause.clause_code == clause_code and clause.version < retain_version and clause.is_active:
+                clause.is_active = False
+                deactivated_count += 1
+        
+        if deactivated_count > 0:
+            self._refresh_indexes()
+        return deactivated_count
+
+    def search_sparse(self, query: str, top_k: int = 5) -> List[Tuple[PolicyClause, float]]:
+        """稀疏 BM25 检索。"""
+        results = self.bm25.retrieve(query, top_k=top_k)
+        return [(self.clause_map[chunk.chunk_id], score) for chunk, score in results if chunk.chunk_id in self.clause_map]
+
+    def search_dense(self, query: str, top_k: int = 5) -> List[Tuple[PolicyClause, float]]:
+        """稠密向量余弦相似度检索。"""
+        if not self.embedding_fn:
+            return []
+
+        query_vec = self.embedding_fn(query)
+        scored: List[Tuple[PolicyClause, float]] = []
+
+        for clause in self.active_clauses:
+            if clause.dense_vector:
+                sim = cosine_similarity(query_vec, clause.dense_vector)
+                scored.append((clause, sim))
+
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return scored[:top_k]
+
+    def retrieve_hybrid(self, query: str, top_k: int = 3) -> List[Tuple[PolicyClause, float]]:
+        """执行稠密与稀疏双路召回，并使用 RRF（倒数排序融合）合并打分。"""
+        sparse_hits = self.search_sparse(query, top_k=top_k * 2)
+        dense_hits = self.search_dense(query, top_k=top_k * 2)
+
+        rrf_scores: Dict[str, float] = {}
+
+        # 稀疏路计分
+        for rank, (clause, _) in enumerate(sparse_hits, start=1):
+            rrf_scores[clause.clause_id] = rrf_scores.get(clause.clause_id, 0.0) + (1.0 / (self.rrf_k + rank))
+
+        # 稠密路计分
+        for rank, (clause, _) in enumerate(dense_hits, start=1):
+            rrf_scores[clause.clause_id] = rrf_scores.get(clause.clause_id, 0.0) + (1.0 / (self.rrf_k + rank))
+
+        # 排序输出最终结果
+        ranked = [(self.clause_map[cid], score) for cid, score in rrf_scores.items() if cid in self.clause_map]
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked[:top_k]
 ```
 
-使用名次而非归一化分数的好处是不需要针对不同语料重新调缩放系数；当某次查询包含 `T-104` 时，即便它在向量路排到第 40 名甚至落选，只要在 BM25 排到第 1 名，就能稳定获得 `1/61` 的高权重进入候选池。调试排序异常时，可以记录下目标文档在 `vector_ranked_ids` 和 `lexical_ranked_ids` 中的各自名次：如果词法路根本没排到，通常要检查分词器（例如 `T-104` 是否被按连字符拆碎，或中文词库未覆盖专有名词）。
-
----
-
-## Cross-Encoder 重排精筛与超时降级
-
-RRF 融合把两路候选收拢到了一个较小集合（例如前 20 条），但双塔向量和 BM25 都属于“各自独立编码后算相似度”，无法让问题中的限制条件和候选块里的每一个字做深度交互。在最终取 Top-K 送给大模型之前，可以加上一层 **Cross-Encoder 重排（Rerank）**：把 `(query, chunk_text)` 成对送入重排模型直接打相关性分，按重排分数取前 `top_k`。
-
-```python
-from typing import Protocol
-
-
-class Reranker(Protocol):
-    def score_pairs(self, query: str, texts: list[str], *, timeout_s: float) -> list[float]: ...
-
-
-def hybrid_retrieve_with_rerank(
-    query: str,
-    vector_ids: list[str],
-    lexical_ids: list[str],
-    chunk_store: dict[str, str],
-    reranker: Reranker,
-    *,
-    rerank_pool_size: int = 20,
-    top_k: int = 5,
-    rerank_timeout_s: float = 0.8,
-) -> dict[str, object]:
-    """先做两路 RRF 融合，再对候选池做 Cross-Encoder 重排；重排超时时降级回退 RRF。"""
-    fused = rrf_fuse(vector_ids, lexical_ids)[:rerank_pool_size]
-    candidate_ids = [doc_id for doc_id, _ in fused if doc_id in chunk_store]
-    if not candidate_ids:
-        return {"items": [], "degraded": False}
-
-    try:
-        texts = [chunk_store[doc_id] for doc_id in candidate_ids]
-        rerank_scores = reranker.score_pairs(query, texts, timeout_s=rerank_timeout_s)
-        ranked = sorted(
-            zip(candidate_ids, rerank_scores),
-            key=lambda pair: pair[1],
-            reverse=True,
-        )
-        return {"items": ranked[:top_k], "degraded": False}
-    except TimeoutError:
-        # 重排引入额外推理耗时；超时或模型异常时回退到 RRF 排序，保障主链路可用
-        return {"items": fused[:top_k], "degraded": True}
-```
-
-把 Cross-Encoder 放在最后只处理 `rerank_pool_size=20` 条，是因为它必须把查询和每条文本拼接后逐对前向计算，算力开销随候选数线性上升。在没有 GPU 加速或远程重排 API 抖动时，这一步往往是整个检索链路耗时最长的一环。返回的 `degraded` 字段在下游可以写入监控指标和响应追踪字段：一旦观测到 `degraded=True` 比例升高，说明重排服务算力吃紧或 `rerank_pool_size` 设得过大，可以临时调小候选池或直接开关降级，而不至于拖垮整个问答接口。
-
----
-
-## 如何验证
-
-验证混合检索与重排是否真正有效，建议分两层测试：
-
-1. **逻辑与降级单元测试**：
-   - **表格保结构测试**：对跨页表格续页调用 `build_table_chunk_text`，断言输出包含完整表头与 `| --- |` 分隔行，且 `PdfParsedBlock` 保留了正确的 `page_number`。
-   - **RRF 排序测试**：构造只出现在 BM25 第 1 名、但未进向量前 10 的 `T-104` 文档，断言 `rrf_fuse` 后该文档排位明显提升并进入候选池。
-   - **超时降级测试**：传入抛出 `TimeoutError` 的假 `Reranker`，断言 `hybrid_retrieve_with_rerank` 不崩溃，返回 `degraded=True` 且结果与 RRF 前 `top_k` 一致。
-2. **离线消融对比集**：
-   构造包含精确编号查询（如 `T-104`、`P0-2026`）、口语同义改写查询、跨页表格数值查询的三类评测样本，分别统计四组配置的 `Hit@K` 与单次检索耗时：纯向量检索、纯 BM25 / FTS 检索、向量 + BM25 + RRF、以及加上 Cross-Encoder 重排。通过对比每一步的召回增益与延迟代价，再决定线上是否默认开启重排。
-
----
-
-## 适用边界
-
-在落地前需要明确两个工程约束：第一，Cross-Encoder 会增加额外的推理延迟和算力成本，如果业务场景对首字返回延迟要求极严、且文档本身短小清晰，未必需要默认开启重排，或者必须保留超时自动降级；第二，BM25 在中文场景下依赖合适的分词器（如 `jieba` 配合财务业务词典，或 PostgreSQL 中文分词插件 `zhparser`），对于 `T-104` 这类带连字符的编号，还应专门检查分词器是否把字母、数字和连字符拆散，否则精确召回同样会漏掉。
+这段代码的核心是 `_refresh_indexes` 与 `retrieve_hybrid`。
+当调用 `deactivate_old_versions` 标记历史版本为失效时，系统会重新筛选 `self.active_clauses` 并重建倒排索引，旧条款不再具备被召回的物理可能。
+下游的 LLM 调用链在拿到 `retrieve_hybrid` 返回的条款后，可以直接将条款编号、版本号以及正文一起拼接进 Prompt，同时作为结构化证据（Citations）存入审核日志。
+线上排障时，如果发现某次问答参考了过期政策，只要检查条款对象的 `is_active` 与 `version` 是否被正确更新即可。

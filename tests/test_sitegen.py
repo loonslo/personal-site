@@ -243,8 +243,8 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
     assert "写开发过程" in index
     assert 'class="hero__job"' not in index
     hero = index.split('<section class="hero">')[1].split('</section>')[0]
-    assert 'href="/writing/ai-engineering-adr-and-project-defense/"' in hero
-    assert "2026.11.27" in hero
+    assert 'href="/writing/ai-agent-capstone-and-defense/"' in hero
+    assert "2026.11.30" in hero
     assert 'class="scroll"' not in index
     # 个人介绍右侧是 tagline 的两行竖排小字加一方印（背后的月由 CSS 绘制），没有旧版的大题名
     assert _couplet_lines(hero) == ["花看半开", "酒饮微醉"]
@@ -683,20 +683,20 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
 
     chapter_hrefs = re.findall(r'class="post-row" href="(/writing/[^"]+/)"', series_page)
     assert len(chapter_hrefs) == 22
-    assert chapter_hrefs[0] == "/writing/ai-engineering-adr-and-project-defense/"
-    assert chapter_hrefs[-1] == "/writing/async-blocking-and-rate-limiting/"
-    assert 'href="/writing/async-blocking-and-rate-limiting/"' in series_page.split('class="project-actions"')[1].split("</p>")[0]
-    assert "第 0.1 篇" in series_page and "第 7.2 篇" in series_page
+    assert chapter_hrefs[0] == "/writing/ai-agent-capstone-and-defense/"
+    assert chapter_hrefs[-1] == "/writing/first-ai-app-host-boundaries/"
+    assert 'href="/writing/first-ai-app-host-boundaries/"' in series_page.split('class="project-actions"')[1].split("</p>")[0]
+    assert "第 1.1 篇" in series_page and "第 7.3 篇" in series_page
 
     # 首页：独立文章不被 22 篇挤出，最近更新的系列排在独立文章前，英文页不生成空系列区块
     home = (out / "index.html").read_text(encoding="utf-8")
     assert home.index('id="series"') < home.index('id="writing"')
     writing_block = home.split('id="writing"')[1].split('</section>')[0]
-    assert "/writing/async-blocking-and-rate-limiting/" not in writing_block
+    assert "/writing/first-ai-app-host-boundaries/" not in writing_block
     assert "/writing/testing-to-ai-development/" in writing_block
     assert 'href="/writing/series/ai-app-engineering/"' in home
     assert "共 22 篇" in home
-    assert "更新至 2026.11.27" in home
+    assert "更新至 2026.11.30" in home
     en_home = (out / "en/index.html").read_text(encoding="utf-8")
     assert 'id="series"' not in en_home
 
@@ -707,22 +707,27 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
     assert "https://halfopen.dev/writing/series/ai-app-engineering/" in (out / "sitemap.xml").read_text(encoding="utf-8")
 
     # 章节页上下篇导航与正文转换验证
-    first = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
-    assert re.search(r'src="/shots/async-event-loop-blocking\.svg\?v=[0-9a-f]{10}"', first)
-    assert 'width="840" height="310"' in first
-    assert (out / "shots/async-event-loop-blocking.svg").is_file()
+    first = (out / "writing/first-ai-app-host-boundaries/index.html").read_text(encoding="utf-8")
     assert "上一篇" not in first
-    assert 'href="/writing/concurrent-expense-transaction-locks/"' in first.split('class="chapter-nav"')[1]
-    assert "$4" not in first and "$2" not in first
+    assert 'href="/writing/sse-streaming-and-cancellation/"' in first.split('class="chapter-nav"')[1]
 
-    second = (out / "writing/concurrent-expense-transaction-locks/index.html").read_text(encoding="utf-8")
+    second = (out / "writing/sse-streaming-and-cancellation/index.html").read_text(encoding="utf-8")
     nav2 = second.split('class="chapter-nav"')[1].split("</nav>")[0]
-    assert 'href="/writing/async-blocking-and-rate-limiting/"' in nav2
-    assert 'href="/writing/pytest-fixtures-mock-and-testcontainers/"' in nav2
+    assert 'href="/writing/first-ai-app-host-boundaries/"' in nav2
+    assert 'href="/writing/structured-outputs-and-business-validation/"' in nav2
 
-    last = (out / "writing/ai-engineering-adr-and-project-defense/index.html").read_text(encoding="utf-8")
+    batch = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
+    assert re.search(r'src="/shots/async-event-loop-blocking\.svg\?v=[0-9a-f]{10}"', batch)
+    assert 'width="840" height="310"' in batch
+    assert (out / "shots/async-event-loop-blocking.svg").is_file()
+
+    for math_slug in ("bm25-policy-retriever-from-scratch", "hybrid-search-rrf-and-rerank", "human-approval-proposal-freeze-and-idempotency"):
+        html = (out / "writing" / math_slug / "index.html").read_text(encoding="utf-8")
+        assert "$$" not in html, math_slug
+
+    last = (out / "writing/ai-agent-capstone-and-defense/index.html").read_text(encoding="utf-8")
     nav_last = last.split('class="chapter-nav"')[1].split("</nav>")[0]
-    assert 'href="/writing/ai-production-incident-drills/"' in nav_last
+    assert 'href="/writing/multicurrency-expense-migration/"' in nav_last
     assert "下一篇" not in nav_last
 
     # 全站内部链接、外链相对路径零错误
@@ -748,6 +753,6 @@ def test_page_optimizations_semantics_reading_time_and_css(tmp_path: Path) -> No
     assert '<a class="text-link text-link--up" href="#main">回到顶部</a>' in post
 
     async_post = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
-    assert 'class="page-title__sub">从脏发票校验到异步限流</span>' in async_post
+    assert 'class="page-title__sub">受控并行与 Semaphore 异步限流</span>' in async_post
     short_post = (out / "writing/demo-before-signup/index.html").read_text(encoding="utf-8")
     assert '<body class="is-post">' in short_post

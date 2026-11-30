@@ -1,191 +1,203 @@
 ---
-title: 审批通过后为何还会重复打款？——interrupt()、提案冻结与幂等对账
+title: 审批通过后为何还会重复打款？——interrupt()、不可变提案、数据库行锁与幂等对账
 type: tutorial
-date: 2026-11-18
+date: 2026-11-20
+updated: 2026-11-30
 series: ai-app-engineering
-chapter: 3.3
-order: 13
-summary: 通过提案哈希冻结与 interrupt() 暂停、RBAC 一次性审批令牌及业务幂等键对账防止重复打款。
+chapter: 4.4
+order: 12
+summary: 围绕高危打款操作构建 interrupt() 挂起、不可变提案 SHA-256 签名、数据库行级排他锁与幂等流水防线。
 draft: false
 ---
+把大模型接入企业财务审批之后，最让财务总监夜不能寐的事情只有一件：资金安全。
+如果发票金额只有几十块钱，让 Agent 根据规则自动核验打款尚可接受。
+但如果是一笔几万元的跨国差旅，或者包含了敏感招待费的大额单据，系统绝不能让概率生成的大模型直接拍板打款。
 
-在企业报销平台里，前面的步骤即使都由 Agent 自动核验完了，一旦进入“向员工银行卡打款”这一步，也绝不能让大模型直接调用打款函数。资金划转属于不可逆的外部写操作，必须经过人工审批（Human-in-the-Loop）确认。
+不仅如此，即便我们在工作流里引入了人工审核，真实的并发环境依然布满陷阱。
+一名员工提交了报销，两名财务副总监在后台工作台同时看到了这条待办。
+由于网络延迟，两人几乎在同一秒点击了“审批通过”。
+如果后端接口没有加排他锁，两个线程会同时读取到单据的待打款状态，同时向银行接口发出划拨指令，导致同一笔报销单被扣款两次。
+更有甚者，如果审批请求在前端到后端的网络传输中被篡改，原本审核通过的金额被偷偷改大，缺少签名校验的后端就会把错误的资金直接转出。
 
-但不少系统加上了审批弹窗，线上还是会遇到两类事故：一类是审批页上显示的是 480 元，但恢复执行时底层状态被别的请求改成了 4800 元；另一类是主管网络卡顿连点了两次“同意”，或者服务端调用银行网关遇到超时后自动重试，结果同一笔报销单被银行扣款两次。
+在 [LangGraph 人机协同设计规范（Human-in-the-loop）](https://langchain-ai.github.io/langgraph/concepts/human_in_the_loop/) 以及 [PostgreSQL 显式排他锁标准](https://www.postgresql.org/docs/current/explicit-locking.html) 中，工业界对高危写操作构建了四道防线：
+执行前通过 `interrupt()` 主动挂起让渡控制权、通过提案哈希签名（Proposal Hash）冻结业务要素防篡改、在持久层依靠数据库行级排他锁（`SELECT ... FOR UPDATE`）阻止并发重入、以及通过幂等对账流水确保无论调用多少次资金只划拨一次。
 
-要堵住这些漏洞，必须把整条链路拆成三道防线：模型只生成冻结哈希的“打款提案”并用 `interrupt()` 暂停、独立审批接口做服务端鉴权与一次性令牌消费、恢复执行时带业务幂等键并维护状态机对账。
+这一篇我们将手写这套资金防线，让自主 Agent 既能高效自动流转日常琐事，又在核心利益关口被严密锁死。
 
 ---
 
-## 第一步：计算提案哈希并用 `interrupt()` 暂停
+## 主动中断机制：interrupt()
 
-Agent 核验完票据和政策后，不能直接转账，而是先把关键付款要素（租户、报销单号、收款账号、币种、金额、版本号）组装成一份只读提案，并计算 SHA-256 哈希。先看提案哈希的计算方式：
+在长流程状态机中，人机协同（Human-in-the-loop）不是在代码里写一个阻塞式的 `input()` 等待键盘输入。
+生产环境的后端服务每秒要处理成百上千个并发请求，绝不能让工作线程悬空等待某位主管在浏览器里点击按钮。
+
+正确的做法是主动挂起中断（Interrupt）。
+当工作流推进到需要人类授权的高危节点时，节点检测到金额超限或风险命中，主动抛出一个中断信号。
+状态机引擎捕获到该信号后，把当前所有的计算成果和上下文序列化存入上一篇讲到的 Checkpointer 数据库，并将任务状态标记为“等待人工审批”。
+随后当前工作线程立即释放，去处理其他用户的请求。
+
+数小时甚至数天后，人类主管在审批页面核对了单据并点击“同意”。
+系统接收到 HTTP 回调，取出对应的 `thread_id`，从数据库恢复现场，并带着人类的授权决策继续向下执行。
+
+---
+
+## 不可变提案与签名防篡改
+
+很多初学者容易忽略审批过程中的“幽灵漂移”。
+模型在挂起前认为要打款 1200 元，并将单据渲染到了前端页面。
+如果在挂起期间，数据库里的原始发票被意外修改，或者恶意攻击者拦截了通过接口把金额参数改成了 12000 元，恢复执行的 Agent 就会按照篡改后的金额直接打款。
+
+为了杜绝这种漏洞，当系统触发 `interrupt()` 挂起时，必须生成一份不可变提案（ImmutableProposal）。
+该提案把提案编号、报销单号、打款金额以及收款人账号紧密绑定在一起，使用 SHA-256 算法计算出一个确定性的哈希签名：
+
+```text
+H = SHA256(proposal_id + ":" + claim_id + ":" + amount + ":" + payee_account)
+```
+
+这份签名与提案数据一同固化。
+当人类审批通过恢复流程时，执行打款的函数第一件事是重新计算当前数据的哈希值，并与挂起时固化的签名严格比对。
+哪怕金额只变动了一分钱，哈希值就会彻底改变，打款引擎立即拒绝执行并报警。
+
+---
+
+## 行级排他锁与幂等对账流水
+
+在多审核人同时在线的企业系统里，并发冲突是常态。
+当两个人同时提交审批时，为了防止两次执行并发推进，系统在更新单据状态和扣减账户余额前，必须先在数据库层面对该报销单获取行级排他锁。
+在 PostgreSQL 中通常通过 `SELECT ... FOR UPDATE` 实现。
+获得锁的线程进入临界区执行打款，未抢到锁的线程会被阻塞等待，或者在快速失败模式下直接收到“单据正被其他人处理”的提示。
+
+最后一道防线是支付网关的幂等键（Idempotency Key）。
+如果打款请求已经发给了银行，但由于机房网络波动，银行的回执超时未收到，客户端发起了一次自动重试。
+如果服务端每次重试都发起一次新的打款，就会造成双重扣款。
+系统必须在扣款前检查当前提案哈希是否已经在支付流水表里有成功的 `payment_id`。
+如果已有记录，说明之前已经执行成功，直接将历史凭据返回，绝不发起第二次扣款。
+
+---
+
+## 人机协同与防重打款状态机代码实现
+
+下面是完整的状态机与支付账本实现代码。
 
 ```python
+from __future__ import annotations
+
 import hashlib
 import json
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import TypedDict
+from typing import Any, Dict, Optional, Set
 
-class PayoutState(TypedDict):
-    tenant_id: str
+
+class ApprovalInterrupt(Exception):
+    """当流程需要人类审批时抛出的挂起中断信号。"""
+    def __init__(self, proposal: ImmutableProposal):
+        self.proposal = proposal
+        super().__init__(f"流程已挂起等待人工审批，提案ID: {proposal.proposal_id}")
+
+
+class ConcurrentModificationError(RuntimeError):
+    """当检测到并发抢占修改时抛出的锁冲突异常。"""
+    pass
+
+
+@dataclass(frozen=True)
+class ImmutableProposal:
+    """不可变财务提案，计算唯一哈希防篡改。"""
+    proposal_id: str
     claim_id: str
+    amount: str  # 字符串形式的 Decimal 避免浮点误差
     payee_account: str
-    currency: str
-    amount: str
-    proposal_version: int
-    proposal_hash: str
-    approval_token_id: str
-    payout_status: str
+    
+    @property
+    def proposal_hash(self) -> str:
+        """根据所有关键字段计算确定性防篡改哈希签名。"""
+        content = f"{self.proposal_id}:{self.claim_id}:{self.amount}:{self.payee_account}"
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
-def compute_proposal_hash(state: PayoutState) -> str:
-    """对冻结的打款要素计算规范化 SHA-256 哈希，防止审批前后参数漂移。"""
-    canonical_payload = {
-        "tenant_id": state["tenant_id"],
-        "claim_id": state["claim_id"],
-        "payee_account": state["payee_account"],
-        "currency": state["currency"],
-        # 金额统一转为固定两位小数字符串，避免 "480" 和 "480.00" 算出不同哈希
-        "amount": f"{Decimal(state['amount']):.2f}",
-        "proposal_version": state["proposal_version"],
-    }
-    encoded = json.dumps(canonical_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-```
 
-接着在 LangGraph 节点里调用 `interrupt()`，把带着 `proposal_hash` 和一次性令牌编号的提案挂起，等待外部审批唤醒后再做一次哈希比对：
+class PaymentLedger:
+    """带行级锁模拟与幂等对账的支付账本。"""
 
-```python
-from langgraph.types import interrupt
+    def __init__(self):
+        # 记录已处理的提案哈希与打款凭证：proposal_hash -> payment_id
+        self.processed_payments: Dict[str, str] = {}
+        # 模拟行级排他锁：claim_id -> bool
+        self.locked_claims: Set[str] = set()
+        # 公司账户余额记录
+        self.balances: Dict[str, Decimal] = {"COMPANY_VAULT": Decimal("10000.00")}
 
-def request_payout_approval(state: PayoutState) -> dict:
-    """冻结提案内容并暂停等待人工复核，恢复时再次核对哈希（教学示例）。"""
-    frozen_hash = compute_proposal_hash(state)
-    # 教学示例：实际应由服务端生成密码学随机 token 并落入审批表
-    token_id = f"tok_{state['claim_id']}_v{state['proposal_version']}"
+    def lock_claim(self, claim_id: str) -> None:
+        """模拟 SELECT ... FOR UPDATE 行级加锁。"""
+        if claim_id in self.locked_claims:
+            raise ConcurrentModificationError(f"报销单 {claim_id} 正在被并发审批处理，获取行锁失败。")
+        self.locked_claims.add(claim_id)
 
-    # interrupt 会保存检查点并把提案参数暴露给调用方，直到外部 Command(resume=...) 唤醒
-    decision = interrupt({
-        "action": "approve_payout",
-        "claim_id": state["claim_id"],
-        "amount": state["amount"],
-        "currency": state["currency"],
-        "payee_account": state["payee_account"],
-        "proposal_hash": frozen_hash,
-        "approval_token_id": token_id,
-    })
+    def unlock_claim(self, claim_id: str) -> None:
+        """释放行级锁。"""
+        self.locked_claims.discard(claim_id)
 
-    if not decision.get("approved"):
-        return {"proposal_hash": frozen_hash, "payout_status": "REJECTED"}
-    # 恢复执行时必须核对回传的哈希与当前状态重算出的哈希是否一致
-    if decision.get("proposal_hash") != frozen_hash:
-        raise ValueError("打款提案哈希不匹配，疑似审批期间数据被篡改")
+    def execute_payout(self, proposal: ImmutableProposal, submitted_hash: str) -> str:
+        """在排他锁保护下执行资金划拨，具备幂等与防篡改对账防线。"""
+        # 1. 签名核验：防止金额被篡改
+        if submitted_hash != proposal.proposal_hash:
+            raise ValueError("提案哈希不匹配，数据疑似在传输中被篡改。")
 
-    return {
-        "proposal_hash": frozen_hash,
-        "approval_token_id": token_id,
-        "payout_status": "APPROVED_PENDING_EXECUTION",
-    }
-```
+        # 2. 幂等检查：防止重复扣款
+        if proposal.proposal_hash in self.processed_payments:
+            return self.processed_payments[proposal.proposal_hash]
 
-这里有两个关键保护。第一，金额用 `Decimal` 格式化成固定两位小数再做 `sort_keys=True` 序列化，避免因为字符串格式差异误报篡改。第二，当审批人点完“同意”恢复图执行时，节点会从 `interrupt()` 处重新执行并核对 `decision["proposal_hash"] == frozen_hash`。如果等待审批期间报销单被修改过金额，哈希校验会直接拦截打款，排查时比对审批记录里的 `proposal_hash` 和当前订单计算值就能立刻定位漂移源头。
+        # 3. 获取行级排他锁
+        self.lock_claim(proposal.claim_id)
 
----
+        try:
+            payout_amount = Decimal(proposal.amount)
+            if self.balances["COMPANY_VAULT"] < payout_amount:
+                raise ValueError("公司账户余额不足，打款失败。")
 
-## 第二步：服务端 RBAC 鉴权与一次性令牌消费
+            # 扣除账户余额并生成唯一支付流水
+            self.balances["COMPANY_VAULT"] -= payout_amount
+            payment_id = f"PAY-{hashlib.md5(proposal.proposal_hash.encode()).hexdigest()[:8].upper()}"
+            
+            # 写入幂等对账流水
+            self.processed_payments[proposal.proposal_hash] = payment_id
+            return payment_id
 
-审批弹窗绝对不能只靠前端传一个 `{"approved": true, "role": "manager"}` 就放行，否则普通员工绕过界面直接发 HTTP 请求就能给自己批款。独立的审批接口必须在服务端校验当前登录态的身份、所属租户与审批角色，同时用数据库条件更新原子消费一次性审批令牌：
+        finally:
+            self.unlock_claim(proposal.claim_id)
 
-```python
-from datetime import datetime, timezone
 
-class ApprovalConflictError(Exception):
-    """审批令牌已被消费或状态已变更。"""
+class ExpenseWorkflowEngine:
+    """支持人机挂起与恢复的报销引擎。"""
 
-def approve_payout_request(
-    *,
-    principal_tenant_id: str,
-    principal_roles: set[str],
-    claim_tenant_id: str,
-    token_id: str,
-    submitted_hash: str,
-    token_store: dict[str, dict],
-) -> dict:
-    """服务端校验角色与租户边界，并原子消费一次性审批令牌（教学示例）。"""
-    # 1. 严格校验租户归属与服务端 RBAC 权限，绝不信任请求体里的角色字段
-    if principal_tenant_id != claim_tenant_id:
-        raise PermissionError("跨租户越权审批被拒绝")
-    if "finance:approve" not in principal_roles:
-        raise PermissionError("当前账号缺少 finance:approve 审批权限")
+    def __init__(self, ledger: PaymentLedger):
+        self.ledger = ledger
 
-    # 2. 模拟数据库原子条件更新：
-    # 生产 SQL 应为 UPDATE approval_tokens SET consumed_at = NOW()
-    # WHERE token_id = :id AND tenant_id = :tid AND proposal_hash = :h AND consumed_at IS NULL
-    record = token_store.get(token_id)
-    if not record or record["proposal_hash"] != submitted_hash:
-        raise ApprovalConflictError("审批令牌无效或提案哈希不匹配")
-    if record["consumed_at"] is not None:
-        # 主管双击或并发重试时，第二次请求直接拦截并返回冲突，不再唤醒 LangGraph
-        raise ApprovalConflictError("该审批已处理，请勿重复提交")
-
-    record["consumed_at"] = datetime.now(timezone.utc).isoformat()
-    return {"approved": True, "proposal_hash": submitted_hash, "token_id": token_id}
-```
-
-这里把防重点击做在了数据库原子更新这一层，而不是靠前端把按钮置灰。前端置灰只能防误触，防不住弱网重试或并发请求；服务端要求 `consumed_at IS NULL` 才能更新成功，即便主管一秒内发出两个完全相同的审批请求，也只有一个能拿到放行资格去调用 `Command(resume=...)` 唤醒工作流，另一个会直接收到 409 冲突提示。
-
----
-
-## 第三步：幂等键与银行打款对账状态机
-
-即使工作流只被唤醒了一次，真正调外部银行网关时依然可能出事：请求发出去以后，银行其实已经扣款成功，但回包在半路上触发了 `ReadTimeout`。如果这时候按普通 HTTP 错误直接重发一次不带标记的转账请求，就会变成实打实的重复打款；如果直接把单据标成失败，账面和银行流水就会对不上。
-
-正确的做法是在调用银行网关前先生成确定性的业务幂等键（`idempotency_key`），并把本地状态机推进到 `PENDING`，再根据网关响应结果精确分流到明确结果态或待对账态：
-
-```python
-import httpx
-
-def execute_bank_payout(
-    client: httpx.Client, *, tenant_id: str, claim_id: str,
-    proposal_hash: str, payee_account: str, amount: str, gateway_url: str,
-) -> dict[str, str]:
-    """携带幂等键执行模拟银行打款，并输出对账状态机流转结果（教学示例）。"""
-    # 幂等键绑定租户、单号与提案哈希前缀：同一份冻结提案重试时键不变，改价重审才会换键
-    idempotency_key = f"{tenant_id}:{claim_id}:{proposal_hash[:16]}"
-    # 调用外部网关前，业务库应先落盘状态为 PENDING 并记录 idempotency_key
-    try:
-        resp = client.post(
-            gateway_url,
-            headers={"Idempotency-Key": idempotency_key},
-            json={"payee_account": payee_account, "amount": amount},
-            timeout=5.0,
+    def submit_and_evaluate(self, claim_id: str, amount: str, payee: str) -> Optional[ImmutableProposal]:
+        """评估报销单。金额超过 1000 元生成不可变提案并触发 interrupt 挂起。"""
+        val = Decimal(amount)
+        proposal = ImmutableProposal(
+            proposal_id=f"PROP-{claim_id}",
+            claim_id=claim_id,
+            amount=amount,
+            payee_account=payee
         )
-    except httpx.TimeoutException:
-        # 超时属于“结果未知”：银行可能已经执行成功，严禁盲目重试，必须进入对账
-        return {"status": "RECONCILE_REQUIRED", "idempotency_key": idempotency_key}
 
-    if resp.status_code == 200:
-        return {"status": "SUCCEEDED", "idempotency_key": idempotency_key}
-    if resp.status_code in (429, 503):
-        # 明确被限流或服务暂不可用，确认未落账，允许带同一 idempotency_key 退避重试
-        return {"status": "FAILED_RETRYABLE", "idempotency_key": idempotency_key}
-    if resp.status_code >= 500:
-        # 如 502/504 无法确认上游是否已处理，保守归入待对账
-        return {"status": "RECONCILE_REQUIRED", "idempotency_key": idempotency_key}
-    # 400/422 等明确业务拒付不可重试，需人工核正账户或金额
-    return {"status": "FAILED_NON_RETRYABLE", "idempotency_key": idempotency_key, "code": str(resp.status_code)}
+        if val > Decimal("1000.00"):
+            # 触发人工审批挂起
+            raise ApprovalInterrupt(proposal)
+
+        return proposal
+
+    def resume_with_approval(self, proposal: ImmutableProposal, approved: bool) -> Optional[str]:
+        """人类审批人通过后，恢复流程执行打款。"""
+        if not approved:
+            return None
+        return self.ledger.execute_payout(proposal, proposal.proposal_hash)
 ```
 
-这组状态流转最核心的区别在于把 `TimeoutException` 和 502/504 单独拆成 `RECONCILE_REQUIRED`，而不是和 429 一样丢进自动重试队列。对下游对账任务来说，只要定时扫描所有处于 `RECONCILE_REQUIRED` 的记录，拿对应的 `idempotency_key` 去银行查单接口确认最终交易状态，就能安全地把状态收口为 `SUCCEEDED` 或终止为失败。日常排查财务对账差异时，直接在数据库按 `idempotency_key` 关联本地流水和银行网关日志即可。
-
----
-
-## 离线验证思路与使用边界
-
-整套打款防重放链路可以用离线单元测试加 `httpx.MockTransport` 完整验证，不需要连接真实银行通道：
-
-- **防篡改断言**：`interrupt()` 暂停后，在构造 `Command(resume=...)` 时故意修改 `amount` 或传入旧的 `proposal_hash`，断言节点抛出校验异常且银行网关 Mock 收到 0 次请求。
-- **防重点击断言**：用同一个 `token_id` 连续调用两次 `approve_payout_request`，断言第一次成功并返回 `approved=True`，第二次抛出 `ApprovalConflictError`。
-- **超时对账断言**：用 `MockTransport` 注入 `httpx.ReadTimeout`，断言 `execute_bank_payout` 返回 `status="RECONCILE_REQUIRED"` 且请求头中携带了预期的 `Idempotency-Key`；再分别注入 200、429 和 400，验证状态分别流转为 `SUCCEEDED`、`FAILED_RETRYABLE` 和 `FAILED_NON_RETRYABLE`。
-
-需要说明的是，请求头里的 `Idempotency-Key` 能够防止重复扣款，前提是下游银行或支付网关服务端本身实现了幂等键去重表。如果对接的老旧外部接口不支持幂等键，那么哪怕在 `FAILED_RETRYABLE` 状态下重试前，也必须先调用对方提供的交易状态查询接口确认没有入账记录。
+这段实现把人类的意图转化为了严格受控的工程契约。
+在 `submit_and_evaluate` 里，金额超过 1000 元直接抛出 `ApprovalInterrupt`，将打包好的 `ImmutableProposal` 交由上层业务框架存储并展示给审核人。
+在恢复执行时，`resume_with_approval` 必须带回原样签名的提案对象。
+在底层 `execute_payout` 中，行锁排斥并发，哈希比对阻止篡改，幂等表杜绝重放。
+排查资金问题时，查看 `processed_payments` 表就能立刻明白每笔款项对应的是哪个具体的不可变提案版本，账实完全相符。

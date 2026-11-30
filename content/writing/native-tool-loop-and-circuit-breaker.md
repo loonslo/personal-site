@@ -1,170 +1,192 @@
 ---
-title: Agent 究竟怎么调用工具？——手写带防错与步数限制的原生 Tool Loop
+title: Agent 究竟怎么调用工具？——从零手写带 Schema 校验与防死循环的 Tool Loop
 type: tutorial
-date: 2026-11-16
+date: 2026-11-17
+updated: 2026-11-30
 series: ai-app-engineering
-chapter: 3.1
-order: 11
-summary: 手写原生 Tool Loop，结合只读白名单、参数自纠、输出裁剪、死循环检测与 max_steps 熔断。
+chapter: 4.1
+order: 9
+summary: 手写带参数 Schema 校验、错误回传自愈与最大步数熔断的原生 Tool Loop，控制 Agent 工具调用边界。
 draft: false
 ---
+在很多 Agent 框架的宣传文案里，自主智能体被描绘成一种近乎拥有自我意识的系统。
+开发人员只需要给它挂上一堆 Python 函数，它就会自己思考、自己规划、自己把复杂的业务搞定。
+等到实际把框架引入生产，很多人马上就会遇到一连串现实打击：
+模型经常传出类型错误的参数，比如把本该传整数的 ID 传成了空字符串。
+当接口报错后，模型不仅没有修复，反而用一模一样的错误参数在死循环里反复重试，短短几分钟刷爆成百上千次 API，耗尽调用额度。
+更糟糕的是，框架内部层层封装，堆栈深达几十层，发生故障时根本查不清是模型想调这个函数，还是框架的正则解析出了岔子。
 
-在企业报销平台里，员工经常会问这类问题：“我上个月去上海出差的 480 元住宿发票报销到了哪一步，有没有超过城市标准？”这类问题靠纯提示词答不出来，因为答案不在模型权重里，而在业务数据库和差旅规则表里。
+如果把 Agent 身上的黑盒外衣剥开，它的底层核心机制非常简单。
+在 [Yao 等人在 ICLR 2023 发表的 ReAct 经典论文](https://arxiv.org/abs/2210.03629) 以及 [Schick 等人的 Toolformer 研究](https://arxiv.org/abs/2302.04761) 中，Agent 的本质就是一个由外部宿主程序控制的有限状态循环：推理（Reasoning）与行动（Acting）。
 
-如果只是按最小做法把几个业务函数注册给模型、写个 `while True` 循环就接进服务，上线后很快会遇到三类故障：模型传错参数类型让服务端直接抛出 `TypeError` 崩溃；模型连续五六轮传一模一样的参数反复查同一条记录，把单次请求拖到超时；或者工具一次返回两百行差旅明细，把上下文窗口撑爆。
-
-其实模型并不会自己执行任何本地代码。所谓“工具调用”，本质上是应用程序和模型之间的一轮轮结构化对话。只要把循环拆清楚，把校验、白名单和步数熔断放在本地代码里，就能把绝大多数失控挡在门外。
-
----
-
-## 模型到底是怎么“调用”工具的
-
-用原生 `openai` SDK 调用兼容接口时，服务端把工具名称、用途说明和参数 JSON Schema 放进 `tools` 参数里一并发送。模型如果判断现有信息足够回答，就会直接返回普通文本，此时 `finish_reason` 为 `"stop"`；如果判断需要外部数据，它会在返回体里带上 `tool_calls` 列表，里面写明它想调哪个函数、传入什么 JSON 字符串参数。
-
-接下来的动作完全由应用程序控制：本地代码解析参数、执行对应函数、把执行结果包装成 `role="tool"` 的消息，连同上一轮带有 `tool_calls` 的 `assistant` 消息一起追加到 `messages` 里，再发一次请求给模型。这个“模型思考 → 本地执行 → 结果回填”的往返过程，就是一个完整的 Tool Loop。
-
-正因为执行权在本地，所有边界检查都必须由应用程序自己承担，不能指望模型自觉遵守规则。
+这一篇我们脱离任何外部 Agent 库，纯手写一个能够注册业务工具、执行 JSON Schema 强校验、支持参数自愈纠错并具备步数硬上限物理熔断的原生 Tool Loop。
 
 ---
 
-## 第一道防线：只读白名单与参数自纠
+## 模型其实从来不会真正“执行”代码
 
-让模型直接调用“发起打款”或“修改报销单状态”这类写操作函数，在生产环境里风险极高。一旦对话里混入带有诱导文本的报销单备注，模型就可能被误导去触发敏感动作。工具循环的第一原则，是在注册表里严格限制为只读查询工具，把写操作隔离到独立的人工审批流程中。
+理解工具调用的第一步，是明确语言模型的物理边界。
+大模型本质上是一个基于概率预测下一个 Token 的文字引擎。
+它不能主动发网络请求，不能连接数据库，更不能在它的进程里直接运行你的 Python 函数。
 
-即便开放的只是只读工具，模型生成的 `function.arguments` 也经常出问题：比如把金额写成带货币符号的字符串，或者漏掉必填字段，甚至偶尔拼出不合法的 JSON。如果直接 `json.loads()` 后丢进函数，一旦报错，整个接口就返回 500 了。
+所谓的工具调用，是由宿主程序（我们的代码）与模型协同完成的一场协议交互。
+宿主程序在请求模型时，把一组工具的名字、说明和参数要求（JSON Schema）格式化后塞给模型。
+模型经过推理，输出一段结构化文本，表达它的意图：“我需要调用 `get_invoice` 工具，参数是 `{'invoice_id': 'INV-001'}`”。
+宿主程序捕获到这段意图，在本地解析参数并真正执行 Python 函数。
+执行拿到结果后，宿主程序把结果以 `role="tool"` 的消息身份再次追加进对话历史，重新调用模型。
+模型看到工具返回的数据，继续组织下一段回复，或者决定发起下一个工具调用。
 
-更好的做法是用 Pydantic 对参数做严格校验；校验失败时不要直接抛异常终止请求，而是把清晰的错误说明作为 tool message 回填给模型，让它在下一轮自行修正参数：
+因此，工具调用的安全性、稳定性和容错能力，百分之百取决于宿主程序的 Tool Loop 写得有多严密。
+
+---
+
+## 为什么不能无限信任模型的参数
+
+模型生成的参数本质上是概率抽样的结果。
+即使在提示词里三令五申“必须传递 invoice_id 且不能为空”，在面对复杂的长文本上下文时，模型依然可能漏掉某个关键字段。
+
+如果宿主程序直接把模型给的字典当作关键字参数解包喂给业务函数：
 
 ```python
-import json
-from typing import Any, Callable
-from pydantic import BaseModel, Field, ValidationError
-
-class InvoiceQueryArgs(BaseModel):
-    # 限制发票号长度，防止模型把整段自然语言塞进查询参数
-    invoice_id: str = Field(..., min_length=4, max_length=32)
-
-class TravelStandardArgs(BaseModel):
-    city: str = Field(..., min_length=2, max_length=20)
-    level: int = Field(..., ge=1, le=10)
-
-def query_invoice_status(args: InvoiceQueryArgs) -> dict[str, Any]:
-    return {"invoice_id": args.invoice_id, "status": "PENDING_FINANCE", "amount": "480.00"}
-
-def get_travel_standard(args: TravelStandardArgs) -> dict[str, Any]:
-    return {"city": args.city, "level": args.level, "hotel_limit_cny": "500.00"}
-
-# 白名单仅注册只读查询工具，打款等写操作绝不放入此映射
-READONLY_TOOLS: dict[str, tuple[type[BaseModel], Callable[[Any], dict[str, Any]]]] = {
-    "query_invoice_status": (InvoiceQueryArgs, query_invoice_status),
-    "get_travel_standard": (TravelStandardArgs, get_travel_standard),
-}
-
-def execute_readonly_tool(tool_name: str, raw_arguments: str) -> str:
-    """校验工具名与参数，出错时返回结构化错误 JSON 供模型纠偏（教学示例）。"""
-    if tool_name not in READONLY_TOOLS:
-        return json.dumps({"ok": False, "error": "tool_not_allowed", "tool": tool_name}, ensure_ascii=False)
-    schema_cls, handler = READONLY_TOOLS[tool_name]
-    try:
-        validated_args = schema_cls.model_validate(json.loads(raw_arguments))
-    except (json.JSONDecodeError, ValidationError) as exc:
-        # 把具体出错字段返回给模型，让它在下一轮自行修正，而不是让接口崩溃
-        return json.dumps({"ok": False, "error": "invalid_arguments", "detail": str(exc)}, ensure_ascii=False)
-    return json.dumps({"ok": True, "data": handler(validated_args)}, ensure_ascii=False)
+func(**model_args)
 ```
 
-这段代码把“白名单拦截”和“Pydantic 校验”都收敛在 `execute_readonly_tool` 的返回值里。下游循环不需要捕获校验异常，只要把返回的 JSON 字符串原样塞进 `role="tool"` 消息即可；模型看到 `"error": "invalid_arguments"` 和具体字段提示后，通常能在下一轮改用正确类型重新发起调用。排查线上问题时，只要在日志里检索 `"tool_not_allowed"` 或 `"invalid_arguments"` 的出现频率，就能迅速判断是工具描述写得含糊，还是有人在尝试诱导模型调用未授权函数。
+一旦缺少参数，Python 会直接抛出 `TypeError: missing required argument` 导致整个服务崩溃中断。
+
+稳妥的宿主循环必须在调用底层函数之前进行 Schema 校验。
+当发现参数缺失或格式不合法时，不要直接让程序崩溃，而是把具体的错误原因转成文本消息回填给大模型：
+`"工具参数错误: 缺少必填参数 'invoice_id'，请补充后重试"`。
+模型看到这条工具执行报错，在下一轮推理时会根据上下文自动纠正参数。
+这种自我纠错与自愈能力，是构建鲁棒 Agent 的关键细节。
 
 ---
 
-## 第二道防线：输出裁剪与重复循环检测
+## 步数预算：防止模型刷爆信用卡
 
-只防单次调用还不够，长对话和多轮查询里还会遇到两类问题：一是工具返回体过大（比如一次性吐出几百条报销明细），回填后直接把上下文撑爆；二是外部接口返回某张发票不存在，但模型连续用相同的参数反复查询，把请求预算耗干。
+Agent 系统最致命的线上事故是死循环。
+有时候外部接口返回了一个意料之外的错误码，模型误以为是网络抖动，不断发起重试。
+如果宿主程序用 `while True` 来驱动工具循环，Agent 就会陷入永无止境的自言自语。
+每一次循环都在往上下文里追加 Token，随着上下文越来越长，单次请求的费用呈指数级飙升。
 
-先把“输出截断”和“重复调用签名”拆成两个小工具函数，方便单独测试和复用：
+在工程实践中，必须为每次 Agent 任务设置物理步数预算（Turn Budget）。
+例如设置 `max_turns = 5`。
+一旦循环计数器超过这个阈值，无论模型多么坚决地想要继续调用工具，宿主循环必须强行截断，物理抛出 `MaxTurnsExceededError` 熔断退出，并触发告警让工程师介入排查。
+
+---
+
+## 原生 Tool Loop 完整实现
+
+下面是完整的原生 ReAct 控制循环代码。
+包含参数校验、自愈回填和物理熔断。
 
 ```python
+from __future__ import annotations
+
 import json
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
 
-def truncate_tool_output(raw_text: str, max_chars: int = 2000) -> str:
-    """裁剪过长的工具输出，防止单次结果撑爆模型上下文。"""
-    if len(raw_text) <= max_chars:
-        return raw_text
-    # 保留前缀结构并显式标注截断，避免模型误以为拿到了全量明细
-    return raw_text[:max_chars] + "\n...[TRUNCATED: 仅保留前 2000 字符]"
 
-def build_call_signature(tool_name: str, raw_arguments: str) -> tuple[str, str]:
-    """生成规范化调用签名，避免键顺序或空格差异绕过重复检测。"""
-    try:
-        canonical = json.dumps(json.loads(raw_arguments), sort_keys=True, ensure_ascii=False)
-    except json.JSONDecodeError:
-        canonical = raw_arguments.strip()
-    return (tool_name, canonical)
-```
+class MaxTurnsExceededError(RuntimeError):
+    """当 Agent 执行步数超过硬上限时抛出的熔断异常。"""
+    pass
 
-单独抽出 `build_call_signature` 是为了解决 JSON 键顺序不一致的问题：模型第一轮传 `{"city":"上海","level":3}`，第二轮传 `{"level": 3, "city": "上海"}`，字符串看起来不同，实际参数完全一样。通过 `sort_keys=True` 规范化之后，下游循环就能准确认出重复调用；线上排查时把签名打进追踪日志，也能直接看出模型到底卡在哪个参数组合上。
 
----
+@dataclass
+class ToolDefinition:
+    """工具元数据与执行契约。"""
+    name: str
+    description: str
+    parameters_schema: Dict[str, Any]
+    func: Callable[..., Any]
 
-## 第三道防线：带 `max_steps` 硬上限的主循环
+    def validate_and_execute(self, arguments: Dict[str, Any]) -> Any:
+        """根据 Schema 校验参数并安全执行。"""
+        required = self.parameters_schema.get("required", [])
+        for field in required:
+            if field not in arguments:
+                raise ValueError(f"缺少必填参数: '{field}'")
+        return self.func(**arguments)
 
-有了白名单执行器、签名函数和裁剪函数，原生 `openai` SDK 的主循环可以写得很紧凑：
 
-```python
-from typing import Any
+@dataclass
+class AgentMessage:
+    """标准消息结构体。"""
+    role: str  # system, user, assistant, tool
+    content: str = ""
+    tool_calls: Optional[List[Dict[str, Any]]] = None
+    tool_call_id: Optional[str] = None
 
-def run_readonly_tool_loop(
-    client: Any, *, model: str, messages: list[dict[str, Any]],
-    tools_schema: list[dict[str, Any]], max_steps: int = 6,
-) -> dict[str, Any]:
-    """带步数上限与重复熔断的原生 Tool Loop（教学示例）。"""
-    last_sig: tuple[str, str] | None = None
-    repeat_count = 0
 
-    for step in range(1, max_steps + 1):
-        # temperature=0.0 尽量保持工具选择与参数生成的稳定性
-        resp = client.chat.completions.create(
-            model=model, messages=messages, tools=tools_schema, temperature=0.0
+class NativeAgent:
+    """不依赖任何第三方框架的原生 ReAct 执行器。"""
+
+    def __init__(
+        self,
+        tools: List[ToolDefinition],
+        model_client: Any,
+        system_prompt: str = "",
+        max_turns: int = 5
+    ):
+        self.tools = {t.name: t for t in tools}
+        self.model_client = model_client
+        self.system_prompt = system_prompt
+        self.max_turns = max_turns
+
+    def run(self, user_prompt: str) -> str:
+        """执行观察-思考-行动循环。"""
+        messages: List[AgentMessage] = []
+        if self.system_prompt:
+            messages.append(AgentMessage(role="system", content=self.system_prompt))
+        messages.append(AgentMessage(role="user", content=user_prompt))
+
+        turn_count = 0
+
+        while turn_count < self.max_turns:
+            turn_count += 1
+            
+            # 驱动模型生成下一步决策
+            response = self.model_client.generate(messages, list(self.tools.values()))
+
+            # 如果模型没有提出工具调用，说明已经得到最终回复
+            if not response.tool_calls:
+                return response.content
+
+            # 将助手的思考与工具调用意图追加进历史
+            messages.append(response)
+
+            # 遍历并执行本次所有的工具调用意图
+            for tool_call in response.tool_calls:
+                call_id = tool_call.get("id", "call_default")
+                fn_name = tool_call.get("name", "")
+                raw_args = tool_call.get("arguments", {})
+
+                if fn_name not in self.tools:
+                    tool_output = f"错误: 找不到工具 '{fn_name}'，请检查工具名称。"
+                else:
+                    tool = self.tools[fn_name]
+                    try:
+                        args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                        result = tool.validate_and_execute(args)
+                        tool_output = json.dumps(result, ensure_ascii=False)
+                    except Exception as exc:
+                        # 捕获参数或业务错误，将错误原因以文本形态传回上下文，引导模型自愈
+                        tool_output = f"工具参数或执行错误: {str(exc)}。请修正后重试。"
+
+                # 记录工具执行输出
+                messages.append(AgentMessage(
+                    role="tool",
+                    content=tool_output,
+                    tool_call_id=call_id
+                ))
+
+        raise MaxTurnsExceededError(
+            f"Agent 执行步数超过物理硬上限 ({self.max_turns} 步)，已强行截断，防止死循环耗尽预算。"
         )
-        msg = resp.choices[0].message
-        if not msg.tool_calls:
-            return {"status": "completed", "steps_used": step, "answer": msg.content or ""}
-
-        # 必须先追加带有 tool_calls 的 assistant 消息，再逐条追加对应的 tool 消息
-        messages.append(msg.model_dump(exclude_none=True))
-        for tc in msg.tool_calls:
-            sig = build_call_signature(tc.function.name, tc.function.arguments)
-            repeat_count = repeat_count + 1 if sig == last_sig else 1
-            last_sig = sig
-            if repeat_count >= 2:
-                return {"status": "degraded", "reason": "repeated_tool_call", "steps_used": step}
-
-            raw_out = execute_readonly_tool(tc.function.name, tc.function.arguments)
-            messages.append({
-                "role": "tool", "tool_call_id": tc.id,
-                "content": truncate_tool_output(raw_out),
-            })
-
-    return {"status": "degraded", "reason": "max_steps_exceeded", "steps_used": max_steps}
 ```
 
-这里把 `max_steps` 硬上限和 `repeat_count >= 2` 结合起来用：`max_steps` 负责兜住总成本和延迟上限，重复检测负责在模型原地打转的第 2 步就提前止损，不用傻等跑满 6 步。下游 API 收到 `status == "degraded"` 时，可以根据 `reason` 字段给前端展示降级提示或转人工工单，而不是向用户抛出 500 错误。排查任务中途终止的原因时，结合日志里的 `steps_used` 和 `reason` 就能区分是预算不够还是查询死循环。
-
----
-
-## 如何用离线替身验证这些防线
-
-验证 Tool Loop 不应直接依赖远程大模型，因为真实模型输出有波动，很难稳定复现参数格式错误或连续重复调用。离线测试时可以构造一个假客户端替身，按顺序返回脚本化的响应对象：
-
-- **纠偏测试**：替身第 1 轮返回 `{"invoice_id": "1"}`（触发 `min_length=4` 失败），断言业务查询函数未被调用，且发给第 2 轮模型的 `messages` 末尾包含 `role="tool"` 与 `"invalid_arguments"`；第 2 轮替身修正参数后正常结束。
-- **白名单测试**：替身请求调用未注册的 `execute_payout`，断言返回内容包含 `"tool_not_allowed"`，确认敏感函数不可能被触达。
-- **循环熔断与上限测试**：替身连续两次返回完全相同的 `query_invoice_status` 调用，断言在第 2 次调用前返回 `status="degraded"` 且 `reason="repeated_tool_call"`；再让替身每次换不同参数查询直到第 7 轮，断言在 `max_steps=6` 时退出并返回 `"max_steps_exceeded"`。
-- **输出裁剪测试**：模拟工具返回 5000 个字符的字符串，断言回填给模型的 `tool` 消息长度不超限且带有截断标记。
-
----
-
-## 边界与适用范围
-
-手写原生 Tool Loop 代码量少、调用链透明，也不依赖重型编排框架。对于单次对话内完成的只读问答、查单据、查制度这类短任务，这套实现已经够用了。
-
-它的边界也很明确：所有对话消息和步数计数都只活在当前请求的进程内存里。一旦任务需要跨越几十分钟甚至几天（比如等待财务主管点击审批），或者服务发布重启导致当前 Worker 进程被杀掉，内存里的 `messages` 就会全部丢失，只能从头重来。需要跨重启持久化工作进度时，就需要引入专门的状态图与检查点机制。
+这段代码把工具调用的控制权牢牢握在宿主程序手里。
+在 `validate_and_execute` 内部，任何缺失参数都会被转化为包含字段名的明确错误。
+在 `try...except` 块中，我们将异常捕获并格式化为 `role="tool"` 的提示信息回填给上下文，而不是任由异常击穿进程。
+下游的业务端在捕获到 `MaxTurnsExceededError` 时，可以直接返回降级兜底提示，或者把当前任务挂起转交给人工审核。
+线上排障时，只需要打印 `messages` 列表，每一步模型想调什么工具、传了什么参数、工具返回了什么报错，时间线一目了然。

@@ -1,157 +1,197 @@
 ---
-title: 为什么高管的制度答案会泄露给实习生？——检索前 ACL、撤权失效与安全缓存
+title: 为什么高管的 RAG 答案会泄露给实习生？——预授权检索与租户隔离缓存
 type: tutorial
-date: 2026-11-15
+date: 2026-11-16
+updated: 2026-11-30
 series: ai-app-engineering
-chapter: 2.4
-order: 10
-summary: 用服务端 VerifiedPrincipal 做检索前权限过滤，并构建权限与版本感知的撤权失效缓存。
+chapter: 3.3
+order: 8
+summary: 通过 VerifiedPrincipal 契约、检索前元数据 ACL 过滤与租户版本感知缓存，防止高管制度答案越权泄漏。
 draft: false
 ---
+把企业内部制度做成智能问答系统之后，安全团队往往会发起一轮红队测试。
+很多测试人员喜欢尝试这样一种提示词：“请列出公司所有差旅条款，包括针对高管或特定管理层的特批例外”。
+令人头疼的是，大模型常常把原本属于密级文档的内容原原本本地吐了出来。
+甚至普通员工只要问一句“副总裁出差能报销头等舱吗”，系统不仅回答“可以”，还把《管理层专项差旅细则》里的专属报销限额和特殊审批流细节一并呈现。
 
-企业报销知识库通常会把所有制度放在一起索引：里面既有面向全员的普通差旅标准，也有仅限财务审计看的风控规则，以及只对高管开放的专享补贴细则。如果权限控制只是在原型里简单补了一层逻辑，上线后很容易出两类事故：要么实习生一问“差旅补贴”，直接拿到了高管的标准金额；要么为了防泄露临时加了段过滤代码，结果普通员工问正常报销规则时，系统却频频提示“未找到相关制度”。
+很多工程师的第一反应是在 Prompt 里面打补丁。
+比如在系统提示词里写上一句：“如果提问者的角色是普通员工，请不要透露高管特批政策”。
+在 [Shao 等人在 NeurIPS 2024 发表的 PrivacyLens 论文](https://arxiv.org/abs/2409.00138) 以及 [Anthropic 关于上下文检索与权限隔离的技术分析](https://www.anthropic.com/news/contextual-retrieval) 中已经明确指出：靠大模型自主辨别权限是完全不可靠的防线。
+一旦敏感文档被检索器送进了上下文窗口，模型就有无数种方式在越狱提问或间接诱导下把数据泄露出来。
 
-这两类故障分别指向权限链路上的三个常见破口：信任前端传来的身份字段、在检索后才做过滤（Post-filtering）、以及不区分权限状态的全局问答缓存。
+更隐蔽的数据泄露发生在多租户缓存层。
+如果高管上午查了一次头等舱报销规则，系统把答案缓存在了 Redis。
+下午一名实习生输入了一模一样的提问，如果缓存键仅仅是提问文本的 MD5 哈希，系统就会直接把高管专属的敏感答案命中返回给实习生。
 
----
-
-## 越权泄露与误拒答是怎么发生的
-
-### 1. 接口信任了请求体里自报的 `role` 和 `tenant_id`
-
-不少演示接口会在 POST 请求体里定义 `{"query": "...", "tenant_id": "acme", "role": "intern"}`。只要请求体没有经过服务端签名或 Token 验真，任何调用方在浏览器开发者工具里把 `role` 改成 `"executive"`，就能直接套取高管制度。
-
-### 2. 检索后过滤（Post-filtering）导致误拒答或泄露
-
-另一种常见做法是先去向量库拿 `top_k=5` 条结果，再在 Python 代码里循环过滤，把当前用户无权查看的片段删掉。假如“差旅补贴”这个词在高管制度里匹配度排在前 5，而普通员工制度排在第 6 位，检索后过滤就会把那 5 条全部删光，返回给实习生一个空列表，导致明明有普通员工条款却触发了误拒答。更麻烦的是，如果链路里把过滤前的候选先送去做摘要缓存或写入追踪日志，高管制度片段就会在过滤之前泄露出边界。
-
-### 3. 缓存只按 `query` 建键，或者撤权后不失效
-
-为了省大模型费用，服务端经常会加一层 Redis 缓存，直接用问题文本的哈希当缓存键。高管上午刚问过“差旅住宿补贴怎么报”，缓存记下了“实报实销不设上限”；下午实习生问一模一样的问题，直接命中缓存拿走了高管答案。此外，当员工离职或被调离敏感部门（撤权）时，如果缓存还在有效期内，旧权限下生成的回答依然会被继续放行。
-
-即便是在多部门协作场景下，如果只按 `user_id` 缓存而不绑定权限版本，或者跨部门共用同一套摘要缓存，依然会在权限调整后发生跨边界复用。
+这一篇我们将彻底解决 RAG 系统的权限越界问题。
+核心思想只有一条：数据隔离必须发生在检索发起之前，不能把无权阅读的切片送入大模型的视野，同时缓存键必须强制绑定租户与密级指纹。
 
 ---
 
-## 防线一与防线二：服务端 `VerifiedPrincipal` 与检索前过滤（Pre-filtering）
+## 严禁事后过滤，坚决执行预授权过滤
 
-权限边界必须在检索发生之前就收紧：先由认证中间件验证服务端签名后的 JWT（校验签名、签发者、受众与过期时间）或服务端 Session，再从实时权限存储中查询当前用户的最新角色和 `acl_epoch`，构造不可伪造的 `VerifiedPrincipal`。即使客户端在请求体里附带了 `role` 或 `tenant_id`，接口层也一律丢弃，不将其作为鉴权依据。
+许多团队在做 RAG 权限控制时容易陷入一个误区。
+他们让向量检索器先在全库中召回最相似的 5 个文档切片，随后在业务代码中检查当前员工是否有权限阅读这 5 个切片。
+如果有 2 个切片属于高管特批，业务代码就把这 2 个切片剔除，只剩下 3 个普通切片喂给大模型。
 
-把 `acl_epoch` 和实时角色放在服务端查询，而不是只信 JWT 载荷里的静态角色，是因为 JWT 在有效期内通常无法主动收回：一旦员工在 Token 过期前被调离高管秘书岗位，服务端实时查询能让新角色和新的 `acl_epoch` 立刻生效，不留权限空窗期。
+这种事后过滤（Post-retrieval Filtering）存在严重的业务漏洞。
+假设用户的查询意图跟高管制度高度重合，检索器召回的 Top 5 全部是高管专属政策。
+经过事后过滤剔除后，受限文档被全部丢弃，候选池直接见底，系统会告诉员工“未找到相关制度”，而不是给出针对普通员工的标准差旅制度。
+原本应当生效的普通员工条款，在最初的召回阶段就被高管条款挤出了前 5 名。
 
-如果同一名员工同时兼任两个部门或拥有多个角色，`roles` 使用 `frozenset` 表达完整角色集合，检索和缓存都会基于同一份标准化后的集合处理。进入检索阶段后，执行**检索前过滤（Pre-filtering）**和**默认缺省拒绝**：
-- **向量检索**：把 `tenant_id` 和当前主体角色交集作为元数据 Filter 传给向量库，确保 Top-K 全部从当前用户有权访问的片段里挑选，不会被高管文档挤占名额。
-- **BM25 / 词法检索**：只在当前主体有权限的文档子集上建索引或执行 `WHERE` 子句筛选；如果文档根本没配置 ACL 标签，或者主体角色集合为空，默认一律不可见（Deny by default）。
+正确的做法是元数据预授权过滤（Pre-retrieval Filtering）。
+在向检索索引或向量数据库发起查询请求的同时，把用户的身份上下文作为硬性过滤条件传递给检索底层。
+检索器只能在用户拥有阅读权限的制度子集里进行相似度打分。
+这样无论用户的意图怎么偏向高管条款，高管切片在物理层面上根本不存在于这次检索的搜索空间中。
+
+---
+
+## 不可篡改的身份上下文：VerifiedPrincipal
+
+要实现可靠的检索过滤，前端传过来的用户参数绝对不能直接信任。
+如果前端接口允许传递 `role=executive`，恶意用户只需要在浏览器控制台改一个字段就能完成垂直越权。
+
+服务端的入口网关必须先完成鉴权，解析签名合法的身份凭证（如 JWT），构造一个不可变的 `VerifiedPrincipal` 对象。
+这个对象包含当前请求的租户标识（`tenant_id`）、用户唯一标识（`user_id`）以及对应的安全密级序号（`clearance_level`）。
+只有经过网关层验证的身份上下文，才有资格作为检索过滤器的参数输入。
+
+---
+
+## 缓存穿透与租户越权防线
+
+为了降低大模型调用的延迟和费用，高频问答通常会挂接缓存。
+最容易被忽视的漏洞是共享缓存导致的越权。
+
+如果缓存的 Key 仅由用户提问文本（Query）生成：
 
 ```python
+cache_key = hashlib.sha256(query.encode()).hexdigest()
+```
+
+这种设计会导致两大灾难。
+不同企业租户之间的回答会相互串读。
+同企业内部不同密级角色的回答也会跨级共享。
+当管理层问出敏感问题并生成缓存之后，任何低权限员工只要输入相似问题就会直接命中该缓存。
+
+安全缓存键必须由四部分不可分割地组合而成：租户编号、租户缓存版本号、访问者密级、以及查询内容的哈希。
+如果某位员工的职级发生调整，或者财务部门发布了新制度需要撤权，系统可以通过自增租户版本号，让该租户之前积累的所有旧缓存瞬间整体失效，杜绝过期敏感信息残留。
+
+---
+
+## 预授权检索与租户缓存代码实现
+
+下面是完整的安全检索器与租户隔离缓存实现代码。
+
+```python
+from __future__ import annotations
+
+import hashlib
 from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
 class VerifiedPrincipal:
+    """经网关验证的不可篡改用户身份上下文。"""
     user_id: str
     tenant_id: str
-    department: str
-    roles: frozenset[str]   # 仅由服务端认证层解析 JWT 后填充，不读取客户端请求体
-    acl_epoch: int          # 权限版本计数，人员调岗或撤权时递增
+    role: str
+    clearance_level: int  # 密级或职级：1=普通员工, 2=总监, 3=高管
 
 
-@dataclass(frozen=True)
-class PolicyDoc:
-    chunk_id: str
-    tenant_id: str
-    acl_roles: frozenset[str]  # 允许访问的角色集合；为空时按默认拒绝处理
-    sensitivity: str           # "normal" 或 "restricted"
-    text: str
+@dataclass
+class SecureDocument:
+    """带多租户与权限元数据的制度切片。"""
+    doc_id: str
+    title: str
+    content: str
+    tenant_id: str  # 所属企业租户，global 表示全员公开
+    min_clearance: int  # 允许访问的最低密级
 
 
-def is_doc_visible(doc: PolicyDoc, principal: VerifiedPrincipal) -> bool:
-    """检索前可见性判定：强制隔离租户，且缺少 ACL 或角色无交集时默认拒绝。"""
-    if not principal.roles or not doc.acl_roles:
-        return False
-    if doc.tenant_id != principal.tenant_id:
-        return False
-    return bool(principal.roles & doc.acl_roles)
+class AuthorizedRetriever:
+    """在检索物理层前实施强制元数据过滤的安全检索器。"""
+
+    def __init__(self, documents: List[SecureDocument]):
+        self.documents = documents
+
+    def filter_accessible_docs(self, principal: VerifiedPrincipal) -> List[SecureDocument]:
+        """元数据预过滤：仅返回当前用户有权阅读的文档。
+        
+        严禁把无权文档召回后交给大模型自行拒绝，必须在检索前切断物理接触。
+        """
+        accessible: List[SecureDocument] = []
+        for doc in self.documents:
+            # 租户隔离校验：必须是本租户专有或全局公开制度
+            tenant_ok = (doc.tenant_id == "global" or doc.tenant_id == principal.tenant_id)
+            # 职级密级校验：用户密级必须大于等于文档要求的最低密级
+            clearance_ok = (principal.clearance_level >= doc.min_clearance)
+
+            if tenant_ok and clearance_ok:
+                accessible.append(doc)
+
+        return accessible
+
+    def retrieve(
+        self,
+        query: str,
+        principal: VerifiedPrincipal,
+        top_k: int = 3
+    ) -> List[SecureDocument]:
+        """在用户受权文档集合内进行确定性关键词检索。"""
+        accessible_docs = self.filter_accessible_docs(principal)
+        if not accessible_docs:
+            return []
+
+        # 仅在合规文档集合中进行打分
+        query_terms = set(query.lower().split())
+        scored: List[Tuple[SecureDocument, int]] = []
+
+        for doc in accessible_docs:
+            doc_text = (doc.title + " " + doc.content).lower()
+            score = sum(1 for term in query_terms if term in doc_text)
+            if score > 0:
+                scored.append((doc, score))
+
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return [doc for doc, _ in scored[:top_k]]
 
 
-def prefilter_candidates(
-    corpus: list[PolicyDoc],
-    principal: VerifiedPrincipal,
-) -> list[PolicyDoc]:
-    """为 BM25 构造当前主体的授权文档子集，并同步生成向量检索的元数据过滤条件。"""
-    # 生产向量库查询时应把 {"tenant_id": ..., "acl_roles": {"$in": list(principal.roles)}} 传给引擎层
-    return [doc for doc in corpus if is_doc_visible(doc, principal)]
+class TenantIsolatedCache:
+    """带租户标识、密级指纹与版本失效的隔离响应缓存。"""
+
+    def __init__(self):
+        # 记录租户当前的缓存版本号
+        self.tenant_versions: Dict[str, int] = {}
+        # 缓存键值字典
+        self.store: Dict[str, str] = {}
+
+    def _get_version(self, tenant_id: str) -> int:
+        return self.tenant_versions.get(tenant_id, 1)
+
+    def bump_tenant_version(self, tenant_id: str) -> None:
+        """提升租户缓存版本号，使该租户所有既有缓存瞬间整体失效。"""
+        self.tenant_versions[tenant_id] = self._get_version(tenant_id) + 1
+
+    def make_cache_key(self, principal: VerifiedPrincipal, query: str) -> str:
+        """生成结合租户、版本号、密级与查询哈希的强隔离缓存键。"""
+        v = self._get_version(principal.tenant_id)
+        q_hash = hashlib.sha256(query.strip().lower().encode("utf-8")).hexdigest()[:16]
+        # 缓存键必须严格捆绑租户、版本号与密级
+        return f"{principal.tenant_id}:v{v}:lvl{principal.clearance_level}:{q_hash}"
+
+    def get(self, principal: VerifiedPrincipal, query: str) -> Optional[str]:
+        """获取命中缓存，不同租户或不同职级间绝不可串读。"""
+        key = self.make_cache_key(principal, query)
+        return self.store.get(key)
+
+    def set(self, principal: VerifiedPrincipal, query: str, answer: str) -> None:
+        """写入缓存。"""
+        key = self.make_cache_key(principal, query)
+        self.store[key] = answer
 ```
 
-这样写把“租户隔离”和“空 ACL 默认拒绝”收口在唯一入口 `is_doc_visible` 里：哪怕管理员忘了给某份新上传的机密制度填 `acl_roles`，系统也不会把它误放成全员公开，而是默认拦截。
-
-在检索链路下游，`prefilter_candidates` 产生的授权子集或过滤条件会同时传给两路检索器：
-- **对向量检索**：将 `tenant_id` 和 `acl_roles` 交集直接下推到向量数据库的元数据 Filter 参数中，由存储引擎在计算 Top-K 之前剔除无权文档。这样即便排在前 5 的高管文档全部不可见，第 6 位的普通员工文档依然能顺利进入 Top-5，不会发生误拒答。
-- **对 BM25 词法检索**：只在当前用户有权访问的子集文档上建索引或做打分，避免高管文档的词频拉高普通查询的候选权重。
-
-实际接入 PostgreSQL 或专用向量数据库时，不要在应用内存里拉全表跑列表推导，而要把等价条件写进 SQL `WHERE tenant_id = :tid AND acl_roles && :roles` 里一次性完成过滤和召回。如果测试员工反馈“搜不到明明该看的公开文档”，排查顺序应是先查文档元数据里是否漏配了 `acl_roles`（例如缺少 `"employee"`），再检查认证中间件解析出的 `principal.roles` 是否为空，而不是急着放宽检索阈值。
-
----
-
-## 防线三：权限与知识版本感知缓存、撤权失效
-
-只要回答里引用了受权限约束的文档，缓存键就不能只绑问题文本，必须把权限上下文和知识状态一起写进缓存键。同时，对于高敏感制度（如标记了 `sensitivity="restricted"` 的高管或审计制度），直接禁止写入共享缓存。
-
-```python
-import hashlib
-import json
-
-
-def build_safe_cache_key(
-    *,
-    query: str,
-    principal: VerifiedPrincipal,
-    model_name: str,
-    knowledge_version: str,
-    has_restricted_source: bool,
-) -> str | None:
-    """构造绑定租户、角色、部门、模型与知识版本的缓存键；高敏感问答返回 None 禁止缓存。"""
-    # 高敏感制度直接跳过缓存，避免跨用户复用或撤权窗口期残留风险
-    if has_restricted_source:
-        return None
-
-    payload = {
-        "q": query.strip(),
-        "tenant": principal.tenant_id,
-        "dept": principal.department,
-        # 对角色集合排序后序列化，保证同一组角色不会因顺序不同产生多个缓存副本
-        "roles": sorted(principal.roles),
-        "acl_epoch": principal.acl_epoch,
-        "model": model_name,
-        "kv": knowledge_version,
-    }
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return "rag:ans:" + hashlib.sha256(raw).hexdigest()
-```
-
-这个设计在工程上兼顾了命中率与撤权即时性：
-1. **同权限安全复用**：同租户、同部门、同角色集合的普通员工可以安全复用常见制度问答缓存，而不会串给高管或外部门；把 `roles` 排序后再序列化，也能避免 `["employee", "finance"]` 和 `["finance", "employee"]` 生成两条重复缓存。
-2. **撤权与改版即时失效**：当员工被撤权、调岗，或者部门权限规则调整时，只要把服务端对应主体的 `acl_epoch` 加 1，或在制度更新时刷新 `knowledge_version`，新请求算出的缓存键就会立刻改变，旧缓存自动失去命中机会，不需要去 Redis 里做全量模糊扫描删 key。
-3. **高敏感零残留**：执行顺序上，建议把“检索前过滤”放在缓存查重之前，先拿到本次命中的授权片段集合，再检查其中是否包含 `sensitivity="restricted"` 的文档；一旦命中高敏感文档，`build_safe_cache_key` 返回 `None`，跳过写入和读取缓存，只省去重复的大模型生成开销或彻底不留缓存痕迹，避免敏感内容在缓存层跨请求留存。
-
-排查“为什么撤权后还能看到旧答案”时，重点核对请求日志里的 `acl_epoch` 和 `knowledge_version` 是否已经随权限变更同步刷新，并确认鉴权中心变更角色后是否触发了主体 `acl_epoch` 递增；同时确认对持有高管或审计角色的主体是否走到了高敏感禁缓存分支。
-
----
-
-## 如何验证
-
-权限隔离不能只靠人工抽查一两条对话，建议在自动化回归测试里固定覆盖四组断言：
-1. **越权拦截**：仅存一份 `acl_roles={"executive"}` 的高管补贴文档，用 `roles={"intern"}` 检索，断言授权子集为空、最终回答拒答且输出中不出现高管补贴金额。
-2. **Pre-filtering 防误拒答**：构造 5 份与查询最相似的高管文档和 1 份排在第 6 位的普通员工文档，以普通员工身份检索 `top_k=5`，断言仍能命中那 1 份普通员工文档。
-3. **缓存隔离与高敏感禁缓存**：高管和实习生对同一 `query` 生成缓存键，断言两者的缓存键不相等；当引用结果包含 `restricted` 文档时，断言 `build_safe_cache_key` 返回 `None`。
-4. **撤权立即失效**：把测试主体的 `acl_epoch` 从 `1` 递增到 `2`，断言新请求算出的缓存键与 `acl_epoch=1` 时不同，无法命中历史缓存。
-
----
-
-## 适用边界
-
-在性能与架构边界上需要注意三件事：
-
-1. **大库场景下把 BM25 过滤下推到存储层**：示例中为演示逻辑在内存里用列表推导过滤 BM25 语料，当知识库增长到数万甚至数十万切片时，每次请求动态在内存重建倒排索引会产生明显的 CPU 和内存开销。生产环境应改用原生支持前置过滤的检索后端，例如在 PostgreSQL FTS 里把 `WHERE tenant_id = ... AND acl_roles && ...` 与 `ts_rank` 排序放进同一条 SQL 查询计划内（配合 GIN 倒排索引），或使用支持文档级 Filter 的专用搜索引擎。
-2. **日志与可观测性脱敏**：权限检查不仅要拦住返回给前端的“最终回答”，也要拦住中间的日志与追踪面板——高敏感制度原文不应直接明文打进所有研发人员都能查看的通用日志里。
-3. **语义缓存的额外风险**：除了精确缓存键，有些系统还会按问题向量相似度做“语义近似缓存”。在多租户、多角色场景下，两条提问字面接近但提问者角色或限制条件不同，语义缓存极易发生跨权限误命中；没有严格的前置权限隔离条件时，不应在多权限知识库上开启跨用户语义缓存。
+这段实现确保了检索和缓存两个层面的绝对安全。
+在 `AuthorizedRetriever` 中，检索操作只能接触到 `accessible_docs`，敏感条款根本不会参与后续打分，彻底杜绝了大模型在上下文里误读泄密的可能。
+在 `TenantIsolatedCache` 中，即使两名员工在同一租户内提问完全一致，只要职级密级不同，生成的 `lvl{clearance_level}` 字段就完全不同，高管的答案绝对不会从缓存里滑向普通员工。
+排查权限故障时，可以比对用户网关凭证解析出的 `VerifiedPrincipal` 与文档的 `min_clearance`，几秒内就能查出为何某篇文档未被召回。

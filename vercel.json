@@ -3,6 +3,33 @@
   "installCommand": "python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check --require-hashes -r requirements.lock",
   "buildCommand": ".venv/bin/python build.py && .venv/bin/python deploy/domain_variant.py dist",
   "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/writing/concurrent-expense-transaction-locks/:path*",
+      "destination": "/writing/human-approval-proposal-freeze-and-idempotency/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/pytest-fixtures-mock-and-testcontainers/:path*",
+      "destination": "/writing/deterministic-scripted-eval/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/minimal-rag-citations-and-refusal/:path*",
+      "destination": "/writing/first-ai-app-host-boundaries/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/rag-incremental-sync-and-versioning/:path*",
+      "destination": "/writing/hybrid-search-rrf-and-rerank/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/ai-engineering-adr-and-project-defense/:path*",
+      "destination": "/writing/ai-agent-capstone-and-defense/",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
