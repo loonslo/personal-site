@@ -83,10 +83,17 @@ def main() -> None:
     icon = Image.new("RGB", (180, 180), CINNABAR)
     mark = seal(180)
     icon.paste(mark, (0, 0), mark)
-    icon.save(static / "apple-touch-icon.png", optimize=True)
+    icon.quantize(colors=64).save(static / "apple-touch-icon.png", optimize=True)
 
-    og_image(site, args.serif, args.sans).convert("RGB").save(static / "og-image.png", optimize=True)
-    print("已生成 static/apple-touch-icon.png、static/og-image.png")
+    og = og_image(site, args.serif, args.sans).convert("RGB")
+    og.quantize(colors=64).save(static / "og-image.png", optimize=True)
+    for png_path in sorted((static / "shots").glob("*.png")):
+        webp_path = png_path.with_suffix(".webp")
+        with Image.open(png_path) as shot:
+            shot.save(webp_path, "WEBP", lossless=True, method=6)
+        if webp_path.stat().st_size >= png_path.stat().st_size:
+            webp_path.unlink()
+    print("已生成 static/apple-touch-icon.png、static/og-image.png 及 static/shots/*.webp")
 
 
 if __name__ == "__main__":

@@ -44,10 +44,11 @@ function makeEnv({ href = "https://site.test/", seen = false, session = null, co
   if (io) env.IntersectionObserver = class { constructor(callback, options) { this.callback = callback; this.options = options; } observe(el) { observed.push(el); } unobserve() {} };
   env.window = env;
   const document = {
-    documentElement: { classList: { contains: (n) => classes.has(n), add: (n) => classes.add(n) } },
+    documentElement: { classList: { contains: (n) => classes.has(n), add: (n) => classes.add(n) }, getAttribute: () => "zh-CN" },
     head: { append: (node) => appended.push({ rel: node.rel, href: node.href }) },
     createElement: () => ({}),
-    querySelectorAll: () => reveals,
+    querySelectorAll: (sel) => (!sel || sel === "[data-reveal]" ? reveals : []),
+    getElementById: () => null,
     addEventListener: (type, handler) => { listeners[type] = handler; },
   };
   const sessionStorage = session === "throws"
@@ -126,6 +127,79 @@ const results = {};
   results.listenersOnFastNetwork = Object.keys(fast.listeners).sort();
 }
 
+// ---- site.js: prefetch 上限、TOC 高亮与代码复制 ----
+{
+  const capped = makeEnv({ href: "https://site.test/" });
+  vm.runInNewContext(read("site.js"), capped.env);
+  for (let i = 1; i <= 10; i++) {
+    capped.listeners.focusin({ target: new FakeAnchor(`/p/${i}/`) });
+  }
+  results.cappedPrefetches = capped.appended.filter((item) => item.rel === "prefetch").length;
+
+  const h1 = { id: "sec-1" }, h2 = { id: "sec-2" };
+  const makeLink = (href) => {
+    const cls = new Set();
+    return {
+      getAttribute: (name) => (name === "href" ? href : null),
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        has: (c) => cls.has(c),
+      },
+    };
+  };
+  const l1 = makeLink("#sec-1"), l2 = makeLink("#sec-2");
+  let tocCb = null;
+  const created = [];
+  const copied = [];
+  const btnListeners = {};
+  const fakeCode = { textContent: "print(1)" };
+  const fakePre = {
+    querySelector: (s) => (s === "code" ? fakeCode : null),
+    parentNode: { insertBefore: () => {} },
+  };
+  const postEnv = {
+    innerHeight: 800, URL, Element, setTimeout, clearTimeout, console,
+    IntersectionObserver: class {
+      constructor(cb, opts) { if (opts && opts.rootMargin === "-10% 0px -70% 0px") tocCb = cb; }
+      observe() {}
+      unobserve() {}
+    },
+    document: {
+      documentElement: { classList: { contains: () => true, add: () => {} }, getAttribute: () => "zh-CN" },
+      head: { append: () => {} },
+      createElement: (tag) => {
+        const node = {
+          tag,
+          append: () => {},
+          addEventListener: (ev, fn) => { btnListeners[ev] = fn; },
+        };
+        created.push(node);
+        return node;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === ".toc a[href^='#']") return [l1, l2];
+        if (sel === ".prose pre") return [fakePre];
+        return [];
+      },
+      getElementById: (id) => (id === "sec-1" ? h1 : id === "sec-2" ? h2 : null),
+      addEventListener: () => {},
+    },
+    location: { href: "https://site.test/writing/x/", origin: "https://site.test" },
+    navigator: { connection: {}, clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } },
+  };
+  postEnv.window = postEnv;
+  vm.runInNewContext(read("site.js"), postEnv);
+  tocCb([{ isIntersecting: true, target: h2 }]);
+  await btnListeners.click();
+  results.postEnhancements = {
+    l1Active: l1.classList.has("is-active"),
+    l2Active: l2.classList.has("is-active"),
+    copyButtons: created.filter((n) => n.className === "code-copy").map((n) => n.textContent),
+    copied,
+  };
+}
+
 console.log(JSON.stringify(results));
 """
 
@@ -168,3 +242,13 @@ def test_intent_hints_are_same_origin_prefetch_and_cross_origin_preconnect_only(
 def test_hints_are_disabled_on_data_saver_and_slow_networks(results: dict) -> None:
     assert results["saveData"] == [0, 0, 0]
     assert results["listenersOnFastNetwork"] == ["focusin", "mouseover", "touchstart"]
+
+
+def test_prefetch_is_capped_and_post_enhancements_work(results: dict) -> None:
+    assert results["cappedPrefetches"] == 8
+    assert results["postEnhancements"] == {
+        "l1Active": False,
+        "l2Active": True,
+        "copyButtons": ["已复制"],
+        "copied": ["print(1)"],
+    }

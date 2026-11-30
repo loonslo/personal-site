@@ -28,15 +28,76 @@
     });
   }
 
+  // 长文目录随滚动高亮当前章节
+  const tocLinks = document.querySelectorAll(".toc a[href^='#']");
+  if (tocLinks.length && "IntersectionObserver" in window && typeof document.getElementById === "function") {
+    const byId = new Map();
+    tocLinks.forEach((link) => {
+      if (typeof link.getAttribute !== "function") return;
+      const id = link.getAttribute("href").slice(1);
+      const heading = document.getElementById(id);
+      if (heading) byId.set(heading, link);
+    });
+    if (byId.size) {
+      let current = null;
+      const activate = (link) => {
+        if (current === link) return;
+        if (current) current.classList.remove("is-active");
+        current = link;
+        if (current) current.classList.add("is-active");
+      };
+      const tocObserver = new IntersectionObserver(
+        (entries) => {
+          const hit = entries.find((entry) => entry.isIntersecting);
+          if (hit) activate(byId.get(hit.target));
+        },
+        { rootMargin: "-10% 0px -70% 0px" },
+      );
+      byId.forEach((_, heading) => tocObserver.observe(heading));
+    }
+  }
+
+  // 代码块一键复制（仅渐进增强，不影响无 JS 阅读）
+  const blocks = document.querySelectorAll(".prose pre");
+  if (blocks.length && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    const isEn = (root.getAttribute("lang") || "").startsWith("en");
+    const idle = isEn ? "Copy" : "复制";
+    const done = isEn ? "Copied" : "已复制";
+    blocks.forEach((pre) => {
+      if (!pre || !pre.parentNode || typeof pre.parentNode.insertBefore !== "function") return;
+      const wrap = document.createElement("div");
+      wrap.className = "code-block";
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.append(pre);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "code-copy";
+      btn.textContent = idle;
+      let resetTimer = 0;
+      btn.addEventListener("click", () => {
+        const code = pre.querySelector("code");
+        const text = code ? code.textContent : pre.textContent;
+        navigator.clipboard.writeText(text || "").then(() => {
+          btn.textContent = done;
+          clearTimeout(resetTimer);
+          resetTimer = setTimeout(() => { btn.textContent = idle; }, 1800);
+        }).catch(() => {});
+      });
+      wrap.append(btn);
+    });
+  }
+
   // 意图预取：鼠标悬停约 65ms、手指按下或键盘聚焦到链接时，同源页面先预取，
   // 跨域的链接（各子站）先预连接；真正点下去时，Chrome/Edge 直接用这份缓存或已建好的连接。
-  // 省流量模式、2G 和已处理过的地址跳过；失败不影响正常跳转。
+  // 省流量模式、2G 和已处理过的地址跳过；同源 prefetch 最多 8 条；失败不影响正常跳转。
   const connection = navigator.connection || {};
   if (connection.saveData || /(^|-)2g$/.test(connection.effectiveType || "")) return;
 
   const here = new URL(location.href);
   here.hash = "";
   const hinted = new Set([here.href]);
+  let prefetched = 0;
+  const MAX_PREFETCH = 8;
   let timer = 0;
 
   const hint = (rel, href) => {
@@ -57,8 +118,9 @@
       return;
     }
     url.hash = "";
-    if (hinted.has(url.href) || anchor.hasAttribute("download") || anchor.getAttribute("target") === "_blank") return;
+    if (prefetched >= MAX_PREFETCH || hinted.has(url.href) || anchor.hasAttribute("download") || anchor.getAttribute("target") === "_blank") return;
     hinted.add(url.href);
+    prefetched += 1;
     hint("prefetch", url.href);
   };
 

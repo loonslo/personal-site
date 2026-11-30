@@ -35,6 +35,11 @@ class _Collector(HTMLParser):
                 self.page.ids.add(value)
             elif key in ("href", "src") and not (tag == "link" and ("rel", "canonical") in attrs):
                 self.page.refs.append(value)
+            elif key == "srcset":
+                for item in value.split(","):
+                    candidate = item.strip().split(" ", 1)[0]
+                    if candidate:
+                        self.page.refs.append(candidate)
 
 
 def scan_pages(dist: Path) -> dict[Path, PageLinks]:

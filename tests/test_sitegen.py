@@ -320,9 +320,10 @@ def test_built_person_schema_and_page_descriptions(tmp_path: Path) -> None:
     for path in out.rglob("*.html"):
         parser = _MetadataParser()
         parser.feed(path.read_text(encoding="utf-8"))
-        # boot.js 与 site.js 两个外置脚本，加上唯一的 JSON-LD；页面里没有任何内联脚本
-        assert parser.script_types == [None, None, "application/ld+json"]
-        assert len(parser.json_ld) == 1
+        # boot.js 与 site.js 两个外置脚本，加上 JSON-LD；页面里没有任何内联可执行脚本
+        assert parser.script_types[:2] == [None, None]
+        assert len(parser.json_ld) >= 1
+        assert all(t == "application/ld+json" for t in parser.script_types[2:])
         person = json.loads(parser.json_ld[0])
         assert person["@context"] == "https://schema.org"
         assert person["@type"] == "Person"
@@ -337,6 +338,13 @@ def test_built_person_schema_and_page_descriptions(tmp_path: Path) -> None:
         schemas.append(person)
         descriptions[path.relative_to(out).as_posix()] = parser.description
     assert all(person == schemas[0] for person in schemas)
+
+    post_parser = _MetadataParser()
+    post_parser.feed((out / "writing/rag-hybrid-search/index.html").read_text(encoding="utf-8"))
+    post_schemas = [json.loads(raw) for raw in post_parser.json_ld]
+    assert [s["@type"] for s in post_schemas] == ["Person", "BlogPosting", "BreadcrumbList"]
+    assert post_schemas[1]["author"]["@id"] == site["base_url"] + "/#person"
+    assert post_schemas[1]["datePublished"] == "2026-10-03"
     assert descriptions["index.html"] == site["description"]
     assert descriptions["about/index.html"] == about.meta["summary"]
     assert descriptions["index.html"] != descriptions["about/index.html"]
@@ -453,11 +461,14 @@ def test_scripts_are_versioned_by_content_and_ordered_for_first_paint(tmp_path: 
             assert f'src="/{name}?v={digest}"' in html, (name, page)
             assert f'src="/{name}"' not in html, (name, page)
     index = (out / "index.html").read_text(encoding="utf-8")
-    # boot.js 同步执行、在样式表之前；site.js 延迟执行，不挡首屏
+    # boot.js 同步执行、在样式表之前；site.js 延迟执行，不挡首屏；styles.css 预加载
+    assert re.search(r'<link rel="preload" href="/styles\.css\?v=[0-9a-f]{10}" as="style">', index)
     boot, css, site = (index.index(s) for s in ('<script src="/boot.js?v=', '<link rel="stylesheet"', '<script src="/site.js?v='))
     assert boot < css < site
     assert re.search(r'<script src="/boot\.js\?v=[0-9a-f]{10}"></script>', index)
     assert re.search(r'<script src="/site\.js\?v=[0-9a-f]{10}" defer></script>', index)
+    assert re.search(r'<link rel="icon" href="/favicon\.svg\?v=[0-9a-f]{10}"', index)
+    assert re.search(r'property="og:image" content="https://halfopen\.dev/og-image\.png\?v=[0-9a-f]{10}"', index)
 
 
 def test_script_version_changes_when_the_file_changes(tmp_path: Path) -> None:
@@ -505,8 +516,7 @@ def test_boot_and_site_scripts_are_small_and_safe() -> None:
 def test_hosting_marks_only_versioned_scripts_and_styles_immutable() -> None:
     rules = _vercel_header_rules()
     immutable = [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]
-    assert rules["/styles.css"]["headers"] == immutable
-    for source in ("/site.js", "/boot.js"):
+    for source in ("/styles.css", "/site.js", "/boot.js", "/shots/:path*", "/favicon.svg", "/apple-touch-icon.png", "/og-image.png"):
         assert rules[source]["headers"] == immutable
         # 没有 ?v= 的请求（例如旧版本页面）不能被缓存一年
         assert rules[source]["has"] == [{"type": "query", "key": "v"}]
@@ -615,23 +625,27 @@ def test_project_screenshots_carry_their_size_and_exist(tmp_path: Path) -> None:
         shots = [tag for tag in re.findall(r"<img [^>]*>", page) if 'src="/shots/' in tag]
         assert shots, rel
         for tag in shots:
-            src = re.search(r'src="(/shots/[^"]+)"', tag).group(1)
+            src = re.search(r'src="(/shots/[^"?]+)\?v=[0-9a-f]{10}"', tag).group(1)
             width = int(re.search(r'width="(\d+)"', tag).group(1))
             height = int(re.search(r'height="(\d+)"', tag).group(1))
             assert (width, height) == content._png_size(out / src.lstrip("/")), src
-            assert 'loading="lazy"' in tag and re.search(r'alt="[^"]{20,}"', tag), "要有懒加载和说明性的替代文字"
-        # 说明文字写在图片后面，同属一个段落，样式把它排成图下小字
-        assert re.search(r"<p><img [^>]*/>\s*<em>[^<]+</em></p>", page), rel
+            assert 'loading="lazy"' in tag and 'decoding="async"' in tag and re.search(r'alt="[^"]{20,}"', tag), "要有懒加载、异步解码和说明性的替代文字"
+        # 说明文字使用语义化 figure/figcaption，并带 WebP source
+        assert re.search(r"<figure><picture><source [^>]*type=\"image/webp\"[^>]*><img [^>]*/>\s*</picture><figcaption>[^<]+</figcaption></figure>", page), rel
 
 
 def test_markdown_images_only_get_a_size_for_real_local_screenshots() -> None:
     sized = content.render_markdown("![图](/shots/finunity-overview.zh.png)")
-    assert 'width="1280" height="980"' in sized and 'loading="lazy"' in sized
+    assert 'width="1280" height="980"' in sized and 'loading="lazy"' in sized and 'decoding="async"' in sized
+    svg_sized = content.render_markdown("![图](/shots/llm-request-anatomy.svg)")
+    assert 'width="840" height="280"' in svg_sized and 'loading="lazy"' in svg_sized
+    assert "<figure>" in svg_sized
     for src in ("/shots/missing.png", "https://example.com/a.png", "/styles.css", "/shots/../styles.css",
                 "/shots/../../README.md"):
         assert "width=" not in content.render_markdown(f"![x]({src})"), src
-    # 不是 PNG 或不存在的文件读不出尺寸
+    # _png_size 只识别 PNG，SVG 走 _svg_size
     assert content._png_size(ROOT / "static" / "favicon.svg") is None
+    assert content._svg_size(ROOT / "static" / "shots" / "llm-request-anatomy.svg") == (840, 280)
     assert content._png_size(ROOT / "static" / "shots" / "nope.png") is None
 
 
@@ -694,7 +708,8 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
 
     # 章节页上下篇导航与正文转换验证
     first = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
-    assert 'src="/shots/async-event-loop-blocking.svg"' in first
+    assert re.search(r'src="/shots/async-event-loop-blocking\.svg\?v=[0-9a-f]{10}"', first)
+    assert 'width="840" height="310"' in first
     assert (out / "shots/async-event-loop-blocking.svg").is_file()
     assert "上一篇" not in first
     assert 'href="/writing/concurrent-expense-transaction-locks/"' in first.split('class="chapter-nav"')[1]
@@ -712,3 +727,27 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
 
     # 全站内部链接、外链相对路径零错误
     assert checks.check_internal(out, checks.scan_pages(out)) == []
+
+
+def test_page_optimizations_semantics_reading_time_and_css(tmp_path: Path) -> None:
+    out = build.build(ROOT, tmp_path / "dist")
+    css = (ROOT / "static" / "styles.css").read_text(encoding="utf-8")
+    assert ":has(" not in css
+    assert "animation-duration: 0.01ms !important" in css
+
+    home = (out / "index.html").read_text(encoding="utf-8")
+    assert '<body class="is-home">' in home
+    assert '<meta property="og:locale" content="zh_CN">' in home
+    assert '<picture><source srcset="/shots/finunity-overview.zh.webp?v=' in home
+
+    post = (out / "writing/rag-hybrid-search/index.html").read_text(encoding="utf-8")
+    assert '<body class="is-post has-toc">' in post
+    assert 'class="post__layout post__layout--toc"' in post
+    assert "约 " in post and " 分钟" in post
+    assert '<meta property="article:published_time" content="2026-10-03">' in post
+    assert '<a class="text-link text-link--up" href="#main">回到顶部</a>' in post
+
+    async_post = (out / "writing/async-blocking-and-rate-limiting/index.html").read_text(encoding="utf-8")
+    assert 'class="page-title__sub">从脏发票校验到异步限流</span>' in async_post
+    short_post = (out / "writing/demo-before-signup/index.html").read_text(encoding="utf-8")
+    assert '<body class="is-post">' in short_post

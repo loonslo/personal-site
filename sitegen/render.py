@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from html import escape, unescape
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from .content import Doc, Project, Series
 from .icons import SVG_DEFS, moon, seal
+
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+_SHOT_ATTR_RE = re.compile(r'(src|srcset)="(/shots/[^"?]+)"')
+
 
 @dataclass(frozen=True)
 class Context:
@@ -25,6 +30,7 @@ class Context:
     # 脚本地址带内容哈希（?v=），vercel.json 才能对它们放心设置 immutable；单测里直接构造 Context 时用默认值
     boot_href: str = "/boot.js"
     site_js_href: str = "/site.js"
+    assets: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def base(self) -> str:
@@ -33,6 +39,14 @@ class Context:
     @property
     def copy(self) -> dict[str, Any]:
         return _COPY[self.locale]
+
+    def asset_href(self, path: str) -> str:
+        return self.assets.get(path, path)
+
+    def version_shots(self, html: str) -> str:
+        if not self.assets:
+            return html
+        return _SHOT_ATTR_RE.sub(lambda m: f'{m.group(1)}="{_e(self.asset_href(m.group(2)))}"', html)
 
     def page_href(self, path: str, *, locale: str | None = None) -> str:
         target_locale = locale or self.locale
@@ -101,6 +115,7 @@ _COPY["zh"].update({
     "series_chapters": "全部章节", "prev_chapter": "上一篇", "next_chapter": "下一篇",
     "standalone_heading": "单篇与小记", "updated_to": "更新至 {date}",
     "series_latest": "最新", "series_order_desc": "按发布时间倒序",
+    "reading_time": "约 {minutes} 分钟", "back_to_top": "回到顶部",
 })
 _COPY["en"].update({
     "all_products": "All tools & case studies", "live_products": "Online tools", "other_projects": "Case studies & open source",
@@ -114,6 +129,7 @@ _COPY["en"].update({
     "series_chapters": "Chapters", "prev_chapter": "Previous", "next_chapter": "Next",
     "standalone_heading": "Articles & notes", "updated_to": "Updated {date}",
     "series_latest": "Latest", "series_order_desc": "Newest first",
+    "reading_time": "{minutes} min read", "back_to_top": "Back to top",
 })
 
 
@@ -138,8 +154,15 @@ def _fmt(d: date | None) -> str:
     return d.strftime("%Y.%m.%d") if d else ""
 
 
+def _json_ld_script(payload: dict[str, Any]) -> str:
+    """转义 HTML 特殊字符，防止 JSON-LD 数据提前关闭 script 标签。"""
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return f'<script type="application/ld+json">{data}</script>'
+
+
 def _person_json_ld(ctx: Context) -> str:
-    """复用公开信息；转义 HTML 特殊字符，防止数据提前关闭 script 标签。"""
+    """复用公开信息。"""
     site = ctx.person_site or ctx.site
     person: dict[str, Any] = {
         "@context": "https://schema.org",
@@ -156,12 +179,50 @@ def _person_json_ld(ctx: Context) -> str:
     same_as = [a["href"] for a in site["accounts"] if a.get("href")]
     if same_as:
         person["sameAs"] = same_as
-    data = json.dumps(person, ensure_ascii=False, separators=(",", ":"))
-    data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return f'<script type="application/ld+json">{data}</script>'
+    return _json_ld_script(person)
 
 
-def layout(ctx: Context, *, title: str, description: str, path: str, body: str, active: str = "") -> str:
+def _breadcrumb_json_ld(ctx: Context, items: list[tuple[str, str]]) -> str:
+    elements = [
+        {"@type": "ListItem", "position": i, "name": label, "item": ctx.base + ctx.page_href(path)}
+        for i, (label, path) in enumerate(items, 1)
+    ]
+    return _json_ld_script({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": elements})
+
+
+def _article_json_ld(ctx: Context, doc: Doc, path: str) -> str:
+    url = ctx.base + ctx.page_href(path)
+    article: dict[str, Any] = {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": doc.title,
+        "description": doc.meta.get("summary", doc.title),
+        "url": url,
+        "inLanguage": ctx.copy["html_lang"],
+        "author": {"@id": ctx.base + "/#person"},
+        "publisher": {"@id": ctx.base + "/#person"},
+        "mainEntityOfPage": url,
+    }
+    if doc.date:
+        article["datePublished"] = doc.date.isoformat()
+    if doc.meta.get("updated"):
+        article["dateModified"] = doc.meta["updated"]
+    elif doc.date:
+        article["dateModified"] = doc.date.isoformat()
+    return _json_ld_script(article)
+
+
+def layout(
+    ctx: Context,
+    *,
+    title: str,
+    description: str,
+    path: str,
+    body: str,
+    active: str = "",
+    body_class: str = "",
+    head_extra: str = "",
+) -> str:
     site = ctx.site
     copy = ctx.copy
     name = site["name"]
@@ -169,7 +230,8 @@ def layout(ctx: Context, *, title: str, description: str, path: str, body: str, 
         site.get("home_title", f"{name} · {site['tagline'].rstrip('。.')}")
         if path == "/" else f"{title} · {name}"
     )
-    url, og_image = ctx.base + ctx.page_href(path), ctx.base + "/og-image.png"
+    url, og_image = ctx.base + ctx.page_href(path), ctx.base + ctx.asset_href("/og-image.png")
+    og_locale = "en_US" if ctx.locale == "en" else "zh_CN"
     nav_items = [
         (copy["nav_work"], ctx.page_href("/projects/"), "projects", False),
         (copy["nav_writing"], ctx.page_href("/writing/"), "writing", False),
@@ -223,6 +285,7 @@ def layout(ctx: Context, *, title: str, description: str, path: str, body: str, 
 {('<meta name="robots" content="noindex">' if path == '/404.html' else f'<link rel="canonical" href="{_e(url)}">')}
 {alternates}
 <meta property="og:type" content="{'article' if active == 'writing' and path != '/writing/' else 'website'}">
+<meta property="og:locale" content="{og_locale}">
 <meta property="og:site_name" content="{_e(name)}">
 <meta property="og:title" content="{_e(full_title)}">
 <meta property="og:description" content="{_e(description)}">
@@ -231,14 +294,15 @@ def layout(ctx: Context, *, title: str, description: str, path: str, body: str, 
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f4efe6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161513" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="{_e(ctx.asset_href('/favicon.svg'))}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{_e(ctx.asset_href('/apple-touch-icon.png'))}">
+<link rel="preload" href="{_e(ctx.css_href)}" as="style">
 <script src="{_e(ctx.boot_href)}"></script>
 <link rel="stylesheet" href="{_e(ctx.css_href)}">
 <script src="{_e(ctx.site_js_href)}" defer></script>{feed_link}
-{_person_json_ld(ctx)}
+{_person_json_ld(ctx)}{head_extra}
 </head>
-<body>
+<body{f' class="{_e(body_class)}"' if body_class else ''}>
 {SVG_DEFS}
 <a class="skip" href="#main">{_e(copy["skip"])}</a>
 <header class="site-header">
@@ -368,9 +432,18 @@ def _featured_row(index: int, project: Project, ctx: Context) -> str:
              "character": ("character-guide", 1100, 882, "五步角色引导" if not en else "Five-step character guide")}
     if project.slug in shots:
         name, width, height, caption = shots[project.slug]
-        visual = (f'<figure class="product-preview"><a href="{ctx.page_href(f"/projects/{project.slug}/")}">'
-                  f'<img src="/shots/{name}.{ctx.locale}.png" width="{width}" height="{height}" loading="lazy" alt="{_e(project.name)} · {_e(caption)}"></a>'
-                  f'<figcaption>{_e(caption)}</figcaption></figure>')
+        png_path = f"/shots/{name}.{ctx.locale}.png"
+        webp_path = f"/shots/{name}.{ctx.locale}.webp"
+        img = (
+            f'<img src="{_e(ctx.asset_href(png_path))}" width="{width}" height="{height}" '
+            f'loading="lazy" decoding="async" alt="{_e(project.name)} · {_e(caption)}">'
+        )
+        if webp_path in ctx.assets or (_STATIC_DIR / webp_path.lstrip("/")).is_file():
+            img = f'<picture><source srcset="{_e(ctx.asset_href(webp_path))}" type="image/webp">{img}</picture>'
+        visual = (
+            f'<figure class="product-preview"><a href="{ctx.page_href(f"/projects/{project.slug}/")}">'
+            f'{img}</a><figcaption>{_e(caption)}</figcaption></figure>'
+        )
     elif project.slug == "dashboards":
         title, left, right, caption = (("内容导览", "指数配置与定投", "A 股资金流", "只读快照 · 非实时行情") if not en else
                                       ("What is inside", "Index allocation", "A-share fund flows", "Read-only snapshots · not live quotes"))
@@ -459,7 +532,7 @@ def home(
   </div>
 </section>
 {writing_blocks}{note_section}{contact}</div>"""
-    return layout(ctx, title=site["name"], description=site["description"], path="/", body=body)
+    return layout(ctx, title=site["name"], description=site["description"], path="/", body=body, body_class="is-home")
 
 
 def projects_index(ctx: Context, projects: list[Project]) -> str:
@@ -470,7 +543,10 @@ def projects_index(ctx: Context, projects: list[Project]) -> str:
             rows = "".join(_project_row(i, p, ctx) for i, p in enumerate(group, 1))
             sections.append(f'<section class="products-group"><h2 class="section__title">{_e(ctx.copy[key])}</h2><ol class="index">{rows}</ol></section>')
     body = f'<section class="wrap page"><header class="page-head"><h1 class="page-title">{_e(ctx.copy["projects"])}</h1><p class="page-lead">{_e(ctx.copy["products_lead"])}</p></header>{"".join(sections)}</section>'
-    return layout(ctx, title=ctx.copy["projects"], description=ctx.copy["products_lead"], path="/projects/", body=body, active="projects")
+    return layout(
+        ctx, title=ctx.copy["projects"], description=ctx.copy["products_lead"],
+        path="/projects/", body=body, active="projects", body_class="is-projects",
+    )
 
 
 def project_page(ctx: Context, p: Project, doc: Doc, posts: list[Doc] | None = None) -> str:
@@ -489,6 +565,8 @@ def project_page(ctx: Context, p: Project, doc: Doc, posts: list[Doc] | None = N
     app = f'<p class="project-actions"><a class="button" href="{_e(p.app.href)}" target="_blank" rel="noopener">{_e(p.app.label)} ↗<span class="sr-only">{_e(copy["new_window"])}</span></a></p>' if p.app else ""
     related = [d for d in (posts or []) if d.meta.get("project") == p.slug]
     process = f'<section class="reading-next"><h2>{_e(copy["process_notes"])}</h2>{_post_rows(related, ctx)}</section>' if related else ""
+    route = f"/projects/{p.slug}/"
+    head_extra = "\n" + _breadcrumb_json_ld(ctx, [(ctx.site["name"], "/"), (copy["projects"], "/projects/"), (p.name, route)])
     body = f"""
 <article class="wrap page project">
   <nav class="crumbs" aria-label="{_e(copy["crumb_label"])}"><a href="{home_projects}">{_e(copy["projects"])}</a><span aria-hidden="true">/</span><span>{_e(p.name)}</span></nav>
@@ -501,11 +579,14 @@ def project_page(ctx: Context, p: Project, doc: Doc, posts: list[Doc] | None = N
     </dl>{app}
   </header>
   {flow}
-  <div class="prose">{doc.html}</div>
+  <div class="prose">{ctx.version_shots(doc.html)}</div>
   {process}
   <p class="page-back"><a class="text-link" href="{home_projects}">{_e(copy["back_projects"])}</a></p>
 </article>"""
-    return layout(ctx, title=p.name, description=p.summary, path=f"/projects/{p.slug}/", body=body, active="projects")
+    return layout(
+        ctx, title=p.name, description=p.summary, path=route, body=body,
+        active="projects", body_class="is-project", head_extra=head_extra,
+    )
 
 
 def about_page(ctx: Context, doc: Doc) -> str:
@@ -527,7 +608,10 @@ def about_page(ctx: Context, doc: Doc) -> str:
     <dl class="contact">{contact_html}</dl>
   </aside>
 </article>"""
-    return layout(ctx, title=doc.title, description=doc.meta.get("summary", site["description"]), path="/about/", body=body, active="about")
+    return layout(
+        ctx, title=doc.title, description=doc.meta.get("summary", site["description"]),
+        path="/about/", body=body, active="about", body_class="is-about",
+    )
 
 
 def writing_index(
@@ -578,7 +662,10 @@ def writing_index(
   </header>
   {content_html}
 </section>"""
-    return layout(ctx, title=copy["writing_heading"], description=copy["writing_list_desc"], path="/writing/", body=body, active="writing")
+    return layout(
+        ctx, title=copy["writing_heading"], description=copy["writing_list_desc"],
+        path="/writing/", body=body, active="writing", body_class="is-writing",
+    )
 
 
 def series_page(
@@ -596,6 +683,8 @@ def series_page(
     ordered_chapters = sorted(chapters, key=lambda d: (d.date or date.min, d.order or 0), reverse=True)
     product = next((p for p in (projects or []) if p.slug == series.project), None)
     related = f'<section class="reading-next"><h2>{_e(copy["related_product"])}</h2><ol class="index">{_project_row(1, product, ctx, compact=True)}</ol></section>' if product else ""
+    route = f"/writing/series/{series.slug}/"
+    head_extra = "\n" + _breadcrumb_json_ld(ctx, [(ctx.site["name"], "/"), (copy["writing_heading"], "/writing/"), (series.title, route)])
     body = f"""
 <section class="wrap page writing-page">
   <nav class="crumbs" aria-label="{_e(copy["crumb_label"])}"><a href="{writing_href}">{_e(copy["writing_heading"])}</a><span aria-hidden="true">/</span><span>{_e(series.title)}</span></nav>
@@ -622,9 +711,11 @@ def series_page(
         ctx,
         title=series.title,
         description=series.summary or series.title,
-        path=f"/writing/series/{series.slug}/",
+        path=route,
         body=body,
         active="writing",
+        body_class="is-writing",
+        head_extra=head_extra,
     )
 
 
@@ -681,22 +772,46 @@ def post_page(
 
     updated = doc.meta.get("updated", "")
     update_note = f' · {_e(copy["updated"])} <time datetime="{_e(updated)}">{_fmt(date.fromisoformat(updated))}</time>' if updated and updated != doc.meta.get("date") else ""
+    read_note = f'<span>{_e(copy["reading_time"].format(minutes=doc.reading_minutes))}</span>' if doc.reading_minutes > 0 else ""
+    route = f"/writing/{doc.slug}/"
+    crumb_items = [(ctx.site["name"], "/"), (copy["writing_heading"], "/writing/")]
+    if series_info:
+        crumb_items.append((series_info[0].title, f"/writing/series/{series_info[0].slug}/"))
+    crumb_items.append((doc.title, route))
+    meta_parts = []
+    if doc.date:
+        meta_parts.append(f'<meta property="article:published_time" content="{doc.date.isoformat()}">')
+    if updated:
+        meta_parts.append(f'<meta property="article:modified_time" content="{_e(updated)}">')
+    meta_parts.append(_article_json_ld(ctx, doc, route))
+    meta_parts.append(_breadcrumb_json_ld(ctx, crumb_items))
+    head_extra = "\n" + "\n".join(meta_parts)
+    layout_cls = "post__layout post__layout--toc" if toc else "post__layout"
+    body_cls = "is-post has-toc" if toc else "is-post"
+    if "——" in doc.title:
+        main_title, sub_title = (part.strip() for part in doc.title.split("——", 1))
+        title_html = (
+            f'{_e(main_title)}<span class="page-title__sub">{_e(sub_title)}</span>'
+            if main_title and sub_title else _e(doc.title)
+        )
+    else:
+        title_html = _e(doc.title)
     body = f"""
 <article class="wrap page post">
   <nav class="crumbs" aria-label="{_e(copy["crumb_label"])}"><a href="{writing_href}">{_e(copy["writing_heading"])}</a>{series_crumb or f'<span aria-hidden="true">/</span><span>{_e(copy["types"][doc.meta["type"]])}</span>'}</nav>
   <header class="page-head">
-    <h1 class="page-title">{_e(doc.title)}</h1>
-    <p class="post__date"><time datetime="{doc.date.isoformat() if doc.date else ""}">{_fmt(doc.date)}</time><span class="post-type">{_e(copy['types'][doc.meta['type']])}</span>{chapter_note}{update_note}</p>
+    <h1 class="page-title">{title_html}</h1>
+    <p class="post__date"><time datetime="{doc.date.isoformat() if doc.date else ""}">{_fmt(doc.date)}</time><span class="post-type">{_e(copy['types'][doc.meta['type']])}</span>{chapter_note}{read_note}{update_note}</p>
     <p class="page-lead post__summary">{_e(doc.meta.get('summary', ''))}</p>
   </header>
   {series_banner}
-  <div class="post__layout">{toc}<div class="prose">{doc.html}</div></div>
+  <div class="{layout_cls}">{toc}<div class="prose">{ctx.version_shots(doc.html)}</div></div>
   {related}{more}
   <section class="author-note"><h2>{_e(ctx.site['name'])}</h2><p>{_e(ctx.site['identity'])}</p><p><a class="text-link" href="{ctx.page_href('/about/#contact')}">{_e(copy['cta_about'])}</a><a class="text-link" href="{ctx.page_href('/feed.xml')}">{_e(copy['footer_rss'])}</a></p></section>
-  <p class="page-back"><a class="text-link" href="{writing_href}">{_e(copy["back_writing"])}</a></p>
+  <p class="page-back page-back--split"><a class="text-link" href="{writing_href}">{_e(copy["back_writing"])}</a><a class="text-link text-link--up" href="#main">{_e(copy["back_to_top"])}</a></p>
 </article>"""
     return layout(ctx, title=doc.title, description=doc.meta.get("summary", doc.title),
-                  path=f"/writing/{doc.slug}/", body=body, active="writing")
+                  path=route, body=body, active="writing", body_class=body_cls, head_extra=head_extra)
 
 
 def not_found(ctx: Context) -> str:
@@ -708,7 +823,7 @@ def not_found(ctx: Context) -> str:
   <p class="page-lead">{_e(copy["not_found_desc"])}</p>
   <p><a class="button" href="{ctx.page_href("/")}">{_e(copy["back_home"])}</a></p>
 </section>"""
-    return layout(ctx, title="页面不存在", description=ctx.site["description"], path="/404.html", body=body)
+    return layout(ctx, title="页面不存在", description=ctx.site["description"], path="/404.html", body=body, body_class="is-notfound")
 
 
 def sitemap(ctx: Context, paths: list[str]) -> str:

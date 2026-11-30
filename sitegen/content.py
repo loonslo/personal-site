@@ -27,6 +27,16 @@ _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE
 
 _STATIC = Path(__file__).resolve().parents[1] / "static"
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_SVG_VIEWBOX_RE = re.compile(r'viewBox=["\']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["\']')
+_SVG_ATTR_RE = re.compile(r'^(?=.*\bwidth=["\']([\d.]+)(?:px)?["\'])(?=.*\bheight=["\']([\d.]+)(?:px)?["\'])', re.S)
+_FIGURE_CAPTION_RE = re.compile(
+    r"<p>((?:<picture>(?:(?!</p>).)*?</picture>|<img [^>]*>))\s*<em>((?:(?!</em>|</p>).)*)</em></p>",
+    re.S,
+)
+_FIGURE_SOLO_RE = re.compile(r"<p>((?:<picture>(?:(?!</p>).)*?</picture>|<img [^>]*>))</p>", re.S)
+_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+_WORD_RE = re.compile(r"[A-Za-z0-9_'-]+")
 
 
 def _png_size(path: Path) -> tuple[int, int] | None:
@@ -41,18 +51,62 @@ def _png_size(path: Path) -> tuple[int, int] | None:
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def _svg_size(path: Path) -> tuple[int, int] | None:
+    """读 SVG 根元素的 viewBox 或固定像素宽高，避免内嵌 SVG 配图缺少尺寸。"""
+    if path.suffix.lower() != ".svg":
+        return None
+    try:
+        head = path.read_text(encoding="utf-8", errors="ignore")[:2048]
+    except OSError:
+        return None
+    m = _SVG_VIEWBOX_RE.search(head)
+    if not m:
+        tag_end = head.find(">")
+        m = _SVG_ATTR_RE.search(head[: tag_end + 1] if tag_end != -1 else head)
+    if not m:
+        return None
+    w, h = round(float(m.group(1))), round(float(m.group(2)))
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def _image_size(path: Path) -> tuple[int, int] | None:
+    return _png_size(path) or _svg_size(path)
+
+
+def _estimate_reading_minutes(markdown_body: str) -> int:
+    """按中文约 350 字/分、英文约 200 词/分估算阅读时长（至少 1 分钟）。"""
+    plain = _CODE_FENCE_RE.sub(" ", markdown_body)
+    plain = re.sub(r"!\[[^\]]*\]\([^)]+\)|\[([^\]]+)\]\([^)]+\)", r" \1 ", plain)
+    cjk_count = len(_CJK_RE.findall(plain))
+    ascii_only = _CJK_RE.sub(" ", plain)
+    word_count = len(_WORD_RE.findall(ascii_only))
+    if cjk_count + word_count == 0:
+        return 0
+    return max(1, round(cjk_count / 350 + word_count / 200))
+
+
+def _upgrade_figures(html: str) -> str:
+    """将独立的「图片」或「图片 + 斜体说明」段落转为语义化 <figure>/<figcaption>。"""
+    html = _FIGURE_CAPTION_RE.sub(r"<figure>\1<figcaption>\2</figcaption></figure>", html)
+    return _FIGURE_SOLO_RE.sub(r"<figure>\1</figure>", html)
+
+
 class _Renderer(mistune.HTMLRenderer):
-    """站内截图放在 static/shots/，渲染时补上宽高和懒加载，避免图片出现时页面跳动。"""
+    """站内截图放在 static/shots/，渲染时补上宽高、WebP source 和懒加载，避免图片出现时页面跳动。"""
 
     def image(self, text: str, url: str, title: str | None = None) -> str:
         html = super().image(text, url, title)
         if not url.startswith("/shots/"):
             return html
         path = (_STATIC / url.lstrip("/")).resolve()
-        size = _png_size(path) if path.is_relative_to(_STATIC) else None
+        size = _image_size(path) if path.is_relative_to(_STATIC) else None
         if size is None:
             return html
-        return html.replace("<img ", f'<img width="{size[0]}" height="{size[1]}" loading="lazy" decoding="async" ', 1)
+        img = html.replace("<img ", f'<img width="{size[0]}" height="{size[1]}" loading="lazy" decoding="async" ', 1)
+        if path.suffix.lower() == ".png" and path.with_suffix(".webp").is_file():
+            webp_url = url[:-4] + ".webp"
+            return f'<picture><source srcset="{webp_url}" type="image/webp">{img}</picture>'
+        return img
 
 
 _markdown = mistune.create_markdown(renderer=_Renderer(escape=True), plugins=["table", "strikethrough", "url"])
@@ -145,6 +199,7 @@ class Doc:
     meta: dict[str, str] = field(default_factory=dict)
     html: str = ""
     headings: tuple[tuple[str, str], ...] = ()
+    reading_minutes: int = 0
 
     @property
     def title(self) -> str:
@@ -197,15 +252,17 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 def render_markdown(text: str) -> str:
     html = _markdown(text)
+    html = _upgrade_figures(html)
     return html.replace("<table>", '<div class="table-wrap"><table>').replace("</table>", "</table></div>")
 
 
 def load_doc(path: Path) -> Doc:
     meta, body = parse_frontmatter(path.read_text(encoding="utf-8"))
     html, state = _markdown.parse(body)
+    html = _upgrade_figures(html)
     html = html.replace("<table>", '<div class="table-wrap"><table>').replace("</table>", "</table></div>")
     headings = tuple((item[1], item[2]) for item in state.env.get("toc_items", []))
-    return Doc(slug=path.stem, meta=meta, html=html, headings=headings)
+    return Doc(slug=path.stem, meta=meta, html=html, headings=headings, reading_minutes=_estimate_reading_minutes(body))
 
 
 def load_docs(folder: Path) -> list[Doc]:

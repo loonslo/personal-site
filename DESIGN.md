@@ -112,3 +112,11 @@
 
 - 全站时间顺序遵循「最新优先」：首屏「最近写的」从所有非小记文章（含系列章节）中取最新一篇并附发布日期；首页「系列教程」与「文章」按各自最新文章日期排序，最近更新者排在前面。
 - 系列卡片补充更新日期与最新章节直达入口；系列目录页章节列表按发布时间倒序展示（最新章在最前），顶部按钮始终保留「从第一篇开始」正序起点，章节正文内「上一篇 / 下一篇」维持正序阅读链路。
+
+## 2026-11-30 页面性能、语义与阅读体验优化
+
+- **资源与缓存**：`static/shots/*.png` 提供同名 `.webp` 供 `<picture>` 优先加载；`og-image.png` 采用调色板压缩减小分享图体积。站内 PNG 与 SVG 配图均在构建期解析尺寸并补全 `width`、`height`、`loading="lazy"`、`decoding="async"`。`styles.css`（配合 `<link rel="preload" as="style">`）、`boot.js`、`site.js`、`/shots/*` 及图标/分享图统一带 `?v=<内容哈希>`，在 `vercel.json` 与 `static/_headers` 中按版本化条件配置 `immutable` 长缓存。
+- **语义与渲染**：构建期为 `<body>` 与文章容器输出静态语义类（`is-home`、`is-post`、`is-project`、`has-toc`）并将「图 + 斜体图注」转为标准 `<figure>` / `<figcaption>`，降低 `:has()` 选择器依赖；`body` 仅在支持时使用 `overflow-x: clip`（避免 `overflow-x: hidden` 破坏 `position: sticky`）；`prefers-reduced-motion: reduce` 同时归零 `animation-duration`；长列表项应用 `content-visibility: auto`。
+- **阅读体验渐进增强**：文章顶部元信息增加构建期计算的预计阅读时长；长文目录随滚动高亮当前章节（`IntersectionObserver`），文末提供“回到顶部”文字链接；代码块渐进增强克制的“复制”按钮；`site.js` 限制同源 `prefetch` 上限（最多 8 个）。无 JS 时所有内容与导航保持完整可用。
+- **结构化数据**：在全站 `Person` JSON-LD 之外，为文章详情页补充 `BlogPosting` JSON-LD，为内页补充 `BreadcrumbList` JSON-LD，并完善 `og:locale` 与 `article:published_time` / `article:modified_time`。
+- **文章页版式精修**：文章页沿用全站内页统一的 `1120px` 容器，左缘与页眉“半開”严格对齐（消除左侧空档与页面跳动）；有目录长文在 `≥ 1024px` 桌面端采用 `minmax(0, 1fr) 200px`（左列 `840px`、间距 `80px`、右列轻量目录 `200px` 与页眉右缘对齐），正文段落保持 `47em`（约 `800px`），页头、系列提示、代码块与配图统一 `840px` 边界；`< 1024px` 自动收折为正文前目录；带 `——` 的长标题拆分主副题层级；系列提示去灰底方框改用左侧朱砂细线；正文分隔线改为“双短细线 + 中央小半月”；行内代码去掉全包围框线。
