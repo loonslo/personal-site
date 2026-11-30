@@ -25,7 +25,12 @@
 - `py -3 build.py check`：构建 56 页，站内链接（含 `srcset` 与 `#main` 锚点）问题 0 条；构建产物 `dist/index.html` 为 14,699 bytes（< 16 KB），`dist/styles.css` 为 29,724 bytes（< 30 KB），`dist/og-image.png` 为 197,829 bytes。
 - 本机 Chrome headless（Playwright）检查：覆盖桌面（1920×1080、1280×800）与手机（390×844）的浅色/深色模式页面访问，无 JS/控制台报错、无图片加载失败、无横向溢出；实测首页优先加载 `.webp`，文章页左缘与页眉“半開”对齐、`840px` 正文列与右侧 `200px` 页边目录与页眉右缘“EN”协调、主副题单行/两行平衡、左朱砂线系列提示、居中半月分隔线、无边框行内代码、`.toc` 滚动高亮与 `sticky`（`387.3px -> 32px`）、`.about__aside`（`top: 24px`）及代码复制按钮均正常。
 
+## 线上发布与验证
+
+- 提交与推送：`7ce331f` 已推送至 `origin/main`。
+- `halfopen.dev`：GitHub push 触发 Vercel Production 自动部署（`dpl_8enjkgYHNJ4v776mDxDoPtmmzUrh`，`● Ready`）；线上 `/version.json` 为 `7ce331f`；`/` 与 `/writing/async-blocking-and-rate-limiting/` 返回 HTTP 200、self-canonical 正确、包含 `is-post has-toc` 与 `BlogPosting` JSON-LD、`CSP` / `HSTS` 响应头完整；带 `?v=` 的 `/styles.css`、`/shots/finunity-overview.zh.webp` 与 `/og-image.png` 均返回 `HTTP 200` 及 `Cache-Control: public, max-age=31536000, immutable`。
+- `personal-site-baikai`：通过 `deploy/prepare_domain_release.py` 导出 `7ce331f` 独立部署至 Vercel Production（`dpl_5CXWf7TXgyaA4gK3YcQqRj3ugVS5`，`● Ready`），`personal-site-baikai.vercel.app/robots.txt` 指向 `baikai.site/sitemap.xml`；因 2026-10-28 已启用 `baikai.site` 停用与 Cloudflare 代理跳转至 `halfopen.dev`，公开访问 `https://baikai.site/` 呈现 `halfopen.dev` 对应内容。
+
 ## 未验证
 
-- 本次本地改动尚未提交、推送或部署至生产环境，线上 Vercel 缓存响应头待发布后用 `curl -I` 复核。
 - 真机、Safari / Firefox 跨浏览器、外链联网检查（`--check-external`）与禁用词清单扫描（`SITE_BLOCKLIST`）未执行。

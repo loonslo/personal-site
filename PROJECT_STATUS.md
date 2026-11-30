@@ -3,7 +3,7 @@ project_id: personal-site
 updated: 2026-11-30
 status: active
 overview: 纯静态个人博客与产品导航，记录 AI 应用、软件开发和个人产品的用途及验证过程；支持中英文与单语文章。
-progress: 2026-11-30 完成页面性能、语义与文章页版式全面优化：压缩 og-image.png（404 KB→198 KB）与图标、为截图生成无损 WebP（减重 20.8%–24.9%）及全站静态资源内容哈希长缓存；补齐 SVG 尺寸与懒加载、语义化 figure/body 类名并移除 CSS :has()；精修文章页版式（沿用 1120px 容器左缘对齐页眉“半開”，左列 840px 主阅读区 + 80px 间距 + 右列 200px 轻量目录对齐页眉右缘、主副标题层级、去灰底系列条、半月分隔线与无边框行内代码），并新增阅读时长、滚动目录高亮、代码块复制、回到顶部、prefetch 上限及 BlogPosting/BreadcrumbList 结构化数据；99 项 pytest（19.67s）、56 页站内链接检查及 Playwright 1920/1280/390 桌面/手机实测与视觉核对通过（尚未提交与部署生产，Safari/Firefox/真机与外链/禁用词未测）。
+progress: 2026-11-30 完成页面性能、语义与文章页版式全面优化并发布上线：压缩 og-image.png（404 KB→198 KB）与图标、为截图生成无损 WebP（减重 20.8%–24.9%）及全站静态资源内容哈希长缓存；补齐 SVG 尺寸与懒加载、语义化 figure/body 类名并移除 CSS :has()；精修文章页版式（沿用 1120px 容器左缘对齐页眉“半開”，左列 840px 主阅读区 + 80px 间距 + 右列 200px 轻量目录对齐页眉右缘、主副标题层级、去灰底系列条、半月分隔线与无边框行内代码），并新增阅读时长、滚动目录高亮、代码块复制、回到顶部、prefetch 上限及 BlogPosting/BreadcrumbList 结构化数据；99 项 pytest（19.67s）、56 页站内链接检查及 Playwright 1920/1280/390 桌面/手机实测通过；提交 7ce331f 推送 main 后 halfopen.dev（dpl_8enjkgYHNJ4v776mDxDoPtmmzUrh）与 personal-site-baikai（dpl_5CXWf7TXgyaA4gK3YcQqRj3ugVS5）均已 READY，线上页面、安全头与 ?v= immutable 缓存头核对通过（Safari/Firefox/真机与外链/禁用词未测）。
   2026-11-29 从第一性原则重构文章时间顺序与系列展示：首屏「最近写的」取全站最新非小记文章并显示日期，首页按最新更新日期把「系列教程」排在「文章」之前，系列卡片增加更新日期与最新章节直达入口，系列目录页改为按发布时间倒序展示（保留「从第一篇开始」按钮与正文章节正序上下篇）；同时完成文章板块字体与版心精修（已于 c225464 部署上线，本次调整待提交推送并复核线上）。
   2026-11-27 新增文章系列功能（系列目录页、首页分流卡片、章节上下篇导航）并迁移发布 22 篇《生产级 AI 应用开发》教程，本机 95 项 pytest 与 56 页站内链接检查 0 错误通过（未做浏览器视觉检查、外链联网检查与敏感词清单扫描）；拟推送 main 自动部署 halfopen.dev，线上部署结果待核实。
   历史进展：2026-10-30 精选产品卡片排版在隔离环境通过布局检查，证据见产品排版验收记录。2026-11-11 合并了本机排版与文章改动，生产版本待核验。
@@ -16,7 +16,7 @@ progress: 2026-11-30 完成页面性能、语义与文章页版式全面优化�
   5567bba）：衡仓、角色设定卡、Knowledge 的卡片文案与按钮、带来源和语言参数的深链、名称统一（知识库名称沿用默认值，用户已确认）、项目页真实截图。两个域名生产部署均
   READY；干净检出 91 项 pytest、23 页站内链接 0 错误、GitHub Actions 成功；线上从卡片点进三个子站（中英文、两个域名）和布局检查通过。线上响应头逐项、Safari/Firefox/真机、真人测试、Search
   Console 收录观察和中国大陆可达性未验证。此前部署与产品业务结果为历史验收。
-next: 确认本次页面优化与文章排版改动后提交并部署生产环境（部署后用 curl -I 核对 ?v= 图片与样式缓存头）；补充 Safari/Firefox/真机视觉验收；观察 Google 对新标题与新项目页的收录（2～4 周）；补充小红书主页与 SITE_BLOCKLIST；子站访问计数方式待定（用户决定先不做）；中国大陆网络下的可达性仍待测；用真人做 5 秒与 30 秒测试；baikai.site 是否接入 Git 自动部署待用户决定（目前每次要用命令行再发一次）。
+next: 补充 Safari/Firefox/真机视觉验收；观察 Google 对新标题与新项目页的收录（2～4 周）；补充小红书主页与 SITE_BLOCKLIST；子站访问计数方式待定（用户决定先不做）；中国大陆网络下的可达性仍待测；用真人做 5 秒与 30 秒测试。
 evidence:
 - docs/acceptance/2026-11-30-page-optimization.md
 - docs/acceptance/2026-11-29-chronology-and-series-design.md
@@ -69,7 +69,7 @@ evidence:
 
 ## 2026-11-30 页面性能、语义与阅读体验优化
 
-依据 [DESIGN.md](DESIGN.md) 完成图片/WebP 压缩与全站静态资源 `?v=` 长缓存、SVG 尺寸与语义化 `<figure>` / `<body>` 类名重构、阅读时长/目录高亮/代码复制/回到顶部增强以及 `BlogPosting` / `BreadcrumbList` 结构化数据补充。本机 99 项 `pytest`、`build.py check`（56 页 0 错误）及 36 组 Playwright 桌面/手机浅深色检查通过；尚未提交部署，线上响应头、Safari/Firefox/真机与外链/禁用词扫描未验证。详见 [docs/acceptance/2026-11-30-page-optimization.md](docs/acceptance/2026-11-30-page-optimization.md)。
+依据 [DESIGN.md](DESIGN.md) 完成图片/WebP 压缩与全站静态资源 `?v=` 长缓存、SVG 尺寸与语义化 `<figure>` / `<body>` 类名重构、文章页 `1120px`（`840px` + `200px`）双栏左缘对齐与版式精修、阅读时长/目录高亮/代码复制/回到顶部增强以及 `BlogPosting` / `BreadcrumbList` 结构化数据补充。本机 99 项 `pytest`、`build.py check`（56 页 0 错误）及 Playwright 桌面/手机检查通过；提交 `7ce331f` 推送后 `halfopen.dev`（`dpl_8enjkgYHNJ4v776mDxDoPtmmzUrh`）与 `personal-site-baikai`（`dpl_5CXWf7TXgyaA4gK3YcQqRj3ugVS5`）均已 READY，线上 HTML、安全头与 `?v=` 资源 `immutable` 缓存头核对通过；Safari/Firefox/真机与外链/禁用词扫描未验证。详见 [docs/acceptance/2026-11-30-page-optimization.md](docs/acceptance/2026-11-30-page-optimization.md)。
 
 ## 2026-09-30 同步格式修订
 
