@@ -263,8 +263,7 @@ main { flex: 1; }
 
 /* ---------- 首屏 ---------- */
 
-/* 首页沿同一条阅读轴排版：左边是个人介绍，右边是题句与印章，背后一轮极淡的月。 */
-body.is-home .wrap { --wrap: 840px; }
+/* 首页沿全站统一 1120px 版心排版：左边是个人介绍，右边是题句与印章，背后一轮极淡的月。 */
 html[lang="en"] { --serif: var(--book); }
 /* isolation 让月（z-index: -1）留在首屏区域内；overflow: clip 把月裁在首屏区域里 */
 .hero { isolation: isolate; padding-block: var(--s7) var(--s6); overflow: clip; }
@@ -465,6 +464,7 @@ html[lang="en"] .post-row__title { font-size: 21px; letter-spacing: 0; }
 .posts--compact .post-row__title { font-size: 18px; line-height: 1.45; }
 .posts--compact .post-row__summary { margin-top: var(--s1); font-size: 14px; line-height: 1.7; }
 .home .post-row { padding-inline: 0; }
+.home .post-row__summary, .home .series-box .post-row__summary { max-width: 46em; }
 .home .post-row::before { display: none; }
 .home .post-row:hover, .home .post-row:focus-visible { background: transparent; }
 .home .section__more { margin-top: var(--s4); }
