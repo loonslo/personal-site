@@ -5,27 +5,52 @@
   "outputDirectory": "dist",
   "redirects": [
     {
-      "source": "/writing/concurrent-expense-transaction-locks/:path*",
+      "source": "/writing/concurrent-expense-transaction-locks/",
       "destination": "/writing/human-approval-proposal-freeze-and-idempotency/",
       "permanent": true
     },
     {
-      "source": "/writing/pytest-fixtures-mock-and-testcontainers/:path*",
+      "source": "/writing/concurrent-expense-transaction-locks",
+      "destination": "/writing/human-approval-proposal-freeze-and-idempotency/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/pytest-fixtures-mock-and-testcontainers/",
       "destination": "/writing/deterministic-scripted-eval/",
       "permanent": true
     },
     {
-      "source": "/writing/minimal-rag-citations-and-refusal/:path*",
+      "source": "/writing/pytest-fixtures-mock-and-testcontainers",
+      "destination": "/writing/deterministic-scripted-eval/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/minimal-rag-citations-and-refusal/",
       "destination": "/writing/first-ai-app-host-boundaries/",
       "permanent": true
     },
     {
-      "source": "/writing/rag-incremental-sync-and-versioning/:path*",
+      "source": "/writing/minimal-rag-citations-and-refusal",
+      "destination": "/writing/first-ai-app-host-boundaries/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/rag-incremental-sync-and-versioning/",
       "destination": "/writing/hybrid-search-rrf-and-rerank/",
       "permanent": true
     },
     {
-      "source": "/writing/ai-engineering-adr-and-project-defense/:path*",
+      "source": "/writing/rag-incremental-sync-and-versioning",
+      "destination": "/writing/hybrid-search-rrf-and-rerank/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/ai-engineering-adr-and-project-defense/",
+      "destination": "/writing/ai-agent-capstone-and-defense/",
+      "permanent": true
+    },
+    {
+      "source": "/writing/ai-engineering-adr-and-project-defense",
       "destination": "/writing/ai-agent-capstone-and-defense/",
       "permanent": true
     }

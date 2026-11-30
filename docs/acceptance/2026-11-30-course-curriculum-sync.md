@@ -18,7 +18,9 @@
 
 ## 线上发布与核对
 
-- 待提交推送后更新线上部署号与 301 重定向实测结果。
+- 提交与推送：`b97dede`（22 篇课程正文同步）及后续 `vercel.json` 尾斜杠重定向修复提交已推送 `origin/main`。
+- `halfopen.dev`：GitHub push 触发 Vercel Production 自动部署（READY），线上 `/writing/series/ai-app-engineering/` 展示 22 篇（`第 1.1 篇` 至 `第 7.3 篇`），`1.1` 与 `7.3` 新页面返回 HTTP 200，5 组旧 URL（含带/不带尾斜杠）308 永久重定向至对应新章节。
+- `personal-site-baikai`：通过 `deploy/prepare_domain_release.py` 导出并独立部署至 Vercel Production（`dpl_8NmX9zyv5Ui8nJwaXyv3Jn3gLeT1` 及重定向同步版本均 READY）。
 
 ## 未验证
 
