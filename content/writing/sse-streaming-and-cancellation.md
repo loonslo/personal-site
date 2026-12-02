@@ -2,7 +2,7 @@
 title: 浏览器点击“停止”，为什么模型还在生成？——原生 Async SDK 与 SSE 取消传播
 type: tutorial
 date: 2026-11-10
-updated: 2026-11-30
+updated: 2026-12-02
 series: ai-app-engineering
 chapter: 1.2
 order: 2
@@ -19,6 +19,9 @@ draft: false
 这时候前端的 HTTP 连接虽然断开了，后端的服务如果还在继续等待大模型吐完剩下的几百个 token，不仅服务器的协程和网络连接一直被占着，调模型的费用也在照常扣除。
 
 Anthropic 在总结[上下文工程实践](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)时提到过长请求的管理问题。服务端在处理长耗时推理时，必须具备感知客户端状态并及时停止生成的能力。
+
+![SSE 流式响应与取消传播链路：浏览器 AbortController 经无缓冲代理与 FastAPI 连接检测中止上游模型生成](/shots/sse-cancellation-propagation.svg)
+*从浏览器点击“停止生成”到中止上游模型推理的取消传播路径*
 
 ---
 

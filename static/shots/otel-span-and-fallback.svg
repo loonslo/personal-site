@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 340" width="100%" height="100%">
+  <defs>
+    <style>
+      .card { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; rx: 8px; }
+      .sub-box { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; rx: 6px; }
+      .accent-box { fill: #fdf2f2; stroke: #fecaca; stroke-width: 1; rx: 6px; }
+      .ok-box { fill: #f0fdf4; stroke: #bbf7d0; stroke-width: 1; rx: 6px; }
+      .bar-bg { fill: #e2e8f0; rx: 3px; }
+      .bar-ret { fill: #64748b; rx: 3px; }
+      .bar-ttft { fill: #b5442c; rx: 3px; }
+      .bar-stream { fill: #166534; rx: 3px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #334155; }
+      .desc { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #64748b; }
+      .code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; fill: #475569; }
+      .accent-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #b5442c; }
+      .ok-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #166534; }
+      @media (prefers-color-scheme: dark) {
+        .card { fill: #18191c; stroke: #2e3440; }
+        .sub-box { fill: #1e222b; stroke: #2a303c; }
+        .accent-box { fill: #2b1d1d; stroke: #5c2828; }
+        .ok-box { fill: #19271f; stroke: #22543d; }
+        .bar-bg { fill: #2e3440; }
+        .bar-ret { fill: #94a3b8; }
+        .bar-ttft { fill: #e87a61; }
+        .bar-stream { fill: #4ade80; }
+        .title { fill: #f8fafc; }
+        .sub { fill: #e2e8f0; }
+        .desc { fill: #94a3b8; }
+        .code { fill: #cbd5e1; }
+        .accent-txt { fill: #f87171; }
+        .ok-txt { fill: #4ade80; }
+      }
+    </style>
+  </defs>
+
+  <!-- Top panel: OTel Trace Waterfall -->
+  <g transform="translate(16, 16)">
+    <rect width="808" height="148" class="card" />
+    <text x="18" y="34" class="title">1. OpenTelemetry GenAI 延迟拆解（定位“慢在哪里”）</text>
+    <text x="18" y="54" class="desc">将端到端耗时按 Span 阶段拆分，区分前置检索、模型 Prefill 首字等待（TTFT）与流式输出耗时</text>
+
+    <!-- Waterfall lanes -->
+    <text x="18" y="82" class="code">span.retrieval (120ms)</text>
+    <rect x="230" y="70" width="550" height="14" class="bar-bg" />
+    <rect x="230" y="70" width="46" height="14" class="bar-ret" />
+
+    <text x="18" y="106" class="code">span.tool_check (400ms)</text>
+    <rect x="230" y="94" width="550" height="14" class="bar-bg" />
+    <rect x="276" y="94" width="90" height="14" class="bar-ret" />
+
+    <text x="18" y="130" class="accent-txt">span.gen_ai.ttft (800ms)</text>
+    <rect x="230" y="118" width="550" height="14" class="bar-bg" />
+    <rect x="366" y="118" width="160" height="14" class="bar-ttft" />
+    <rect x="526" y="118" width="230" height="14" class="bar-stream" />
+    <text x="534" y="129" class="code" style="fill:#ffffff;font-weight:600">stream output (~2s)</text>
+  </g>
+
+  <!-- Bottom left: Prompt Caching -->
+  <g transform="translate(16, 180)">
+    <rect width="396" height="144" class="card" />
+    <text x="18" y="34" class="title">2. Prompt Caching 控本（定位“贵在哪里”）</text>
+    <text x="18" y="54" class="desc">前缀保持静态即可命中缓存，避免动态时间戳打穿前缀</text>
+
+    <rect x="16" y="68" width="176" height="60" class="accent-box" />
+    <text x="24" y="88" class="accent-txt">反例：开头放时间戳</text>
+    <text x="24" y="108" class="desc">每秒变更导致缓存命中归零</text>
+
+    <rect x="204" y="68" width="176" height="60" class="ok-box" />
+    <text x="212" y="88" class="ok-txt">正例：静态前缀 + 归因</text>
+    <text x="212" y="108" class="code">cache_read_input_tokens</text>
+  </g>
+
+  <!-- Bottom right: Circuit Breaker -->
+  <g transform="translate(428, 180)">
+    <rect width="396" height="144" class="card" />
+    <text x="18" y="34" class="title">3. 超时熔断与确定性兜底</text>
+    <text x="18" y="54" class="desc">网关抖动或超时阈值（2.0s）触发时快速降级，不拖垮审批流</text>
+
+    <rect x="16" y="68" width="176" height="60" class="sub-box" />
+    <text x="24" y="88" class="sub">正常路径 (&lt;= 2.0s)</text>
+    <text x="24" y="108" class="desc">记录部门费用报表并正常响应</text>
+
+    <rect x="204" y="68" width="176" height="60" class="accent-box" />
+    <text x="212" y="88" class="accent-txt">超时熔断 -> Fallback</text>
+    <text x="212" y="108" class="desc">安全存入后台人工审核队列</text>
+  </g>
+</svg>

@@ -2,7 +2,7 @@
 title: 审批通过后为何还会重复打款？——interrupt()、不可变提案、数据库行锁与幂等对账
 type: tutorial
 date: 2026-11-20
-updated: 2026-11-30
+updated: 2026-12-02
 series: ai-app-engineering
 chapter: 4.4
 order: 12
@@ -23,6 +23,9 @@ draft: false
 执行前通过 `interrupt()` 主动挂起让渡控制权、通过提案哈希签名（Proposal Hash）冻结业务要素防篡改、在持久层依靠数据库行级排他锁（`SELECT ... FOR UPDATE`）阻止并发重入、以及通过幂等对账流水确保无论调用多少次资金只划拨一次。
 
 这一篇我们将手写这套资金防线，让自主 Agent 既能高效自动流转日常琐事，又在核心利益关口被严密锁死。
+
+![高危打款四道防线：interrupt 挂起并计算不可变提案 SHA-256 哈希、恢复验签、PostgreSQL 行级排他锁与幂等流水对账](/shots/hitl-proposal-hash-lock.svg)
+*高危财务审批的四道防线：挂起冻结哈希 -> 恢复验签 -> 行级排他锁 -> 幂等对账流水*
 
 ---
 

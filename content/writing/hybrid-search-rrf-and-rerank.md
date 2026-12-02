@@ -2,7 +2,7 @@
 title: 为什么搜索报销条款号却找不到制度？——从向量检索到 Hybrid 混合重排与版本失效
 type: tutorial
 date: 2026-11-15
-updated: 2026-11-30
+updated: 2026-12-02
 series: ai-app-engineering
 chapter: 3.2
 order: 7
@@ -24,6 +24,9 @@ draft: false
 
 在 [Karpukhin 等人关于稠密检索（DPR）的研究](https://arxiv.org/abs/2004.04906) 以及 [Khattab 与 Zaharia 提出的 ColBERT 后期交互思想](https://arxiv.org/abs/2004.12832) 中，工业界对检索架构达成了共识：单一检索方式无法同时满足精确匹配与语义泛化。
 真正的生产级知识库必须采用稠密与稀疏双路召回，通过倒数排序融合（Reciprocal Rank Fusion, RRF）重排，并配合生命周期版本治理。
+
+![Hybrid 混合召回与版本治理架构：先以 is_active 过滤旧版本制度，再通过 BM25 与向量双路 RRF 融合排序](/shots/hybrid-rrf-version-governance.svg)
+*先剔除废止制度版本，再对 BM25 稀疏路与向量稠密路执行 RRF 倒数排序融合*
 
 ---
 

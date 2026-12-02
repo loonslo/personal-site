@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 330" width="100%" height="100%">
+  <defs>
+    <style>
+      .card { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; rx: 8px; }
+      .sub-box { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; rx: 6px; }
+      .accent-box { fill: #fdf2f2; stroke: #fecaca; stroke-width: 1; rx: 6px; }
+      .ok-box { fill: #f0fdf4; stroke: #bbf7d0; stroke-width: 1; rx: 6px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #334155; }
+      .desc { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #64748b; }
+      .code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; fill: #475569; }
+      .accent-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #b5442c; }
+      .ok-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #166534; }
+      .line { stroke: #94a3b8; stroke-width: 1.5; fill: none; }
+      .line-accent { stroke: #b5442c; stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+      .head { fill: #94a3b8; }
+      .head-accent { fill: #b5442c; }
+      @media (prefers-color-scheme: dark) {
+        .card { fill: #18191c; stroke: #2e3440; }
+        .sub-box { fill: #1e222b; stroke: #2a303c; }
+        .accent-box { fill: #2b1d1d; stroke: #5c2828; }
+        .ok-box { fill: #19271f; stroke: #22543d; }
+        .title { fill: #f8fafc; }
+        .sub { fill: #e2e8f0; }
+        .desc { fill: #94a3b8; }
+        .code { fill: #cbd5e1; }
+        .accent-txt { fill: #f87171; }
+        .ok-txt { fill: #4ade80; }
+        .line { stroke: #64748b; }
+        .head { fill: #64748b; }
+        .line-accent { stroke: #e87a61; }
+        .head-accent { fill: #e87a61; }
+      }
+    </style>
+  </defs>
+
+  <!-- Step 1 -->
+  <g transform="translate(16, 20)">
+    <rect width="175" height="290" class="card" />
+    <text x="16" y="34" class="title">1. 员工提问入口</text>
+    <text x="16" y="54" class="desc">信息往往不完整</text>
+
+    <rect x="14" y="74" width="147" height="106" class="sub-box" />
+    <text x="22" y="96" class="sub">典型模糊提问</text>
+    <text x="22" y="118" class="desc">“昨天 2 人加班餐</text>
+    <text x="22" y="136" class="desc">一共 86 元，能</text>
+    <text x="22" y="154" class="desc">全额报销吗？”</text>
+
+    <rect x="14" y="194" width="147" height="80" class="accent-box" />
+    <text x="22" y="216" class="accent-txt">风险：缺分摊明细</text>
+    <text x="22" y="236" class="desc">未说明是否超单人</text>
+    <text x="22" y="254" class="desc">上限，禁擅自承诺</text>
+  </g>
+
+  <line x1="196" y1="165" x2="220" y2="165" class="line" />
+  <polygon points="220,161 227,165 220,169" class="head" />
+
+  <!-- Step 2: Host Guardrails -->
+  <g transform="translate(230, 20)">
+    <rect width="235" height="290" class="card" />
+    <text x="16" y="34" class="title">2. 宿主确定性系统 (Harness)</text>
+    <text x="16" y="54" class="desc">先算账、查制度、定口径</text>
+
+    <rect x="14" y="74" width="207" height="62" class="sub-box" />
+    <text x="22" y="95" class="sub">SHA-256 磁盘缓存</text>
+    <text x="22" y="114" class="desc">相同消息直接读盘，耗时/费用为 0</text>
+
+    <rect x="14" y="146" width="207" height="62" class="accent-box" />
+    <text x="22" y="167" class="accent-txt">Decimal 账本 + 预算熔断</text>
+    <text x="22" y="186" class="desc">超 $1.00 抛 BudgetExceededError</text>
+
+    <rect x="14" y="218" width="207" height="56" class="sub-box" />
+    <text x="22" y="239" class="sub">制度条款检索注入</text>
+    <text x="22" y="258" class="desc">注入工作餐上限 50 元/人原文</text>
+  </g>
+
+  <line x1="470" y1="165" x2="494" y2="165" class="line" />
+  <polygon points="494,161 501,165 494,169" class="head" />
+
+  <!-- Step 3: Bounded Model Call -->
+  <g transform="translate(504, 20)">
+    <rect width="145" height="290" class="card" />
+    <text x="16" y="34" class="title">3. 模型受限推理</text>
+    <text x="16" y="54" class="desc">仅在边界内解释</text>
+
+    <rect x="12" y="74" width="121" height="106" class="sub-box" />
+    <text x="20" y="96" class="sub">System 口径约束</text>
+    <text x="20" y="118" class="desc">• 只引用制度条文</text>
+    <text x="20" y="138" class="desc">• 列出前置条件</text>
+    <text x="20" y="158" class="desc">• 禁止拍板批准</text>
+
+    <rect x="12" y="194" width="121" height="80" class="accent-box" />
+    <text x="20" y="216" class="accent-txt">缓存未命中计费</text>
+    <text x="20" y="236" class="desc">回写 token 用量</text>
+    <text x="20" y="254" class="desc">并落盘缓存结果</text>
+  </g>
+
+  <line x1="654" y1="165" x2="678" y2="165" class="line" />
+  <polygon points="678,161 685,165 678,169" class="head" />
+
+  <!-- Step 4: Output -->
+  <g transform="translate(688, 20)">
+    <rect width="136" height="290" class="card" />
+    <text x="14" y="34" class="title">4. 合规答复输出</text>
+    <text x="14" y="54" class="desc">结论清晰不越权</text>
+
+    <rect x="12" y="74" width="112" height="116" class="ok-box" />
+    <text x="20" y="96" class="ok-txt">回答结构</text>
+    <text x="20" y="118" class="desc">说明 50 元/人上限</text>
+    <text x="20" y="138" class="desc">提示补齐各自消费</text>
+    <text x="20" y="158" class="desc">明细与合法发票</text>
+    <text x="20" y="176" class="desc">最终由财务审批</text>
+
+    <rect x="12" y="204" width="112" height="70" class="sub-box" />
+    <text x="20" y="226" class="code">ledger</text>
+    <text x="20" y="246" class="desc">cost_usd 已入账</text>
+  </g>
+</svg>

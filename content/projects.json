@@ -36,18 +36,21 @@
   {
     "slug": "langchain-learning",
     "name": "AI 应用开发学习仓库",
-    "summary": "AI 应用开发的学习与阶段项目：LangChain、RAG、LangGraph、评测和工程化实践。",
+    "summary": "围绕企业报销与 FinOps 场景的 AI 应用工程化教程与实践仓库：覆盖宿主护栏、Hybrid RAG、LangGraph 人工审批锁、MCP 鉴权、分层评测与可观测。",
     "status": "open",
     "link": {
-      "type": "external",
+      "type": "page"
+    },
+    "app": {
       "href": "https://github.com/loonslo/langchain-learning",
-      "label": "GitHub"
+      "label": "查看 GitHub 仓库",
+      "short_label": "GitHub"
     },
     "tags": [
-      "LangChain",
-      "RAG",
+      "AI Engineering",
+      "Hybrid RAG",
       "LangGraph",
-      "评测"
+      "评测与可观测"
     ]
   },
   {

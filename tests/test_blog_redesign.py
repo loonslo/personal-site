@@ -147,7 +147,7 @@ def test_writing_index_groups_articles_and_dev_notes_cleanly(tmp_path):
     out = build.build(ROOT, tmp_path / 'dist')
     zh = (out / 'writing/index.html').read_text(encoding='utf-8')
     assert 'class="writing-group"' in zh
-    assert '共 30 篇' in zh
+    assert '共 31 篇' in zh
     assert '>角色设定先从几个选择开始<' in zh
     en = (out / 'en/writing/index.html').read_text(encoding='utf-8')
     assert '6 articles' in en

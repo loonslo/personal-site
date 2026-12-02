@@ -2,7 +2,7 @@
 title: 用户说 AI 又慢又贵，应该先查哪里？——OpenTelemetry GenAI 语义追踪、提示词缓存与降级熔断
 type: tutorial
 date: 2026-11-27
-updated: 2026-11-30
+updated: 2026-12-02
 series: ai-app-engineering
 chapter: 6.4
 order: 19
@@ -20,6 +20,9 @@ draft: false
 大模型调用不该是一个无法度量的黑盒。
 在 [OpenTelemetry 官方制定的 GenAI 语义约定规范（GenAI Semantic Conventions）](https://opentelemetry.io/docs/specs/semconv/gen-ai/) 中，现代云原生架构已经为大模型系统制定了统一的可观测性打点标准。
 我们不仅要记录单次请求的总耗时，更要精确拆解首字延迟（TTFT）、区分提示词缓存命中（Prompt Caching）与未命中的真实 Token 成本，并在模型网关抖动时自动触发规则兜底降级。
+
+![OpenTelemetry GenAI 语义追踪、静态前缀 Prompt Caching 与超时熔断降级架构](/shots/otel-span-and-fallback.svg)
+*用 Span 瀑布图拆解 TTFT、以静态前缀保住缓存命中率，并用 2.0s 超时熔断兜底*
 
 ---
 

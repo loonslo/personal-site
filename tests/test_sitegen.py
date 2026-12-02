@@ -229,7 +229,7 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
             assert (out / f"{locale}writing/{slug}/index.html").exists()
         assert not (out / f"{locale}writing/ui-testing-ten-years/index.html").exists()
         feed = (out / f"{locale}feed.xml").read_text(encoding="utf-8")
-        assert feed.count("<entry>") == (6 if locale else 30)
+        assert feed.count("<entry>") == (6 if locale else 31)
         assert "ui-testing-ten-years" not in feed
     index = (out / "index.html").read_text(encoding="utf-8")
     assert "文章" in index.split("<main")[0]
@@ -243,8 +243,8 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
     assert "写开发过程" in index
     assert 'class="hero__job"' not in index
     hero = index.split('<section class="hero">')[1].split('</section>')[0]
-    assert 'href="/writing/ai-agent-capstone-and-defense/"' in hero
-    assert "2026.11.30" in hero
+    assert 'href="/writing/task-decomposition-rules-vs-llm/"' in hero
+    assert "2026.12.02" in hero
     assert 'class="scroll"' not in index
     # 个人介绍右侧是 tagline 的两行竖排小字加一方印（背后的月由 CSS 绘制），没有旧版的大题名
     assert _couplet_lines(hero) == ["花看半开", "酒饮微醉"]
@@ -688,17 +688,37 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
     assert 'href="/writing/first-ai-app-host-boundaries/"' in series_page.split('class="project-actions"')[1].split("</p>")[0]
     assert "第 1.1 篇" in series_page and "第 7.3 篇" in series_page
 
-    # 首页：独立文章不被 22 篇挤出，最近更新的系列排在独立文章前，英文页不生成空系列区块
+    # 首页：独立文章不被 22 篇挤出，且按最新日期排序（独立文章 2026.12.02 排在系列 2026.11.30 前）；英文页不生成空系列区块
     home = (out / "index.html").read_text(encoding="utf-8")
-    assert home.index('id="series"') < home.index('id="writing"')
+    assert home.index('id="writing"') < home.index('id="series"')
     writing_block = home.split('id="writing"')[1].split('</section>')[0]
     assert "/writing/first-ai-app-host-boundaries/" not in writing_block
-    assert "/writing/testing-to-ai-development/" in writing_block
+    assert "/writing/task-decomposition-rules-vs-llm/" in writing_block
     assert 'href="/writing/series/ai-app-engineering/"' in home
     assert "共 22 篇" in home
     assert "更新至 2026.11.30" in home
     en_home = (out / "en/index.html").read_text(encoding="utf-8")
     assert 'id="series"' not in en_home
+
+    # 项目详情页与关键配图输出验证
+    for locale in ("", "en/"):
+        proj = (out / f"{locale}projects/langchain-learning/index.html").read_text(encoding="utf-8")
+        assert "feedback-pipeline-division.svg" in proj
+        assert "https://github.com/loonslo/langchain-learning" in proj
+    essay = (out / "writing/task-decomposition-rules-vs-llm/index.html").read_text(encoding="utf-8")
+    assert 'src="/shots/feedback-pipeline-division.svg?v=' in essay
+    assert 'width="950"' in essay and 'height="380"' in essay
+    illustrated = {
+        "first-ai-app-host-boundaries": "compound-ai-host-boundaries.svg",
+        "sse-streaming-and-cancellation": "sse-cancellation-propagation.svg",
+        "hybrid-search-rrf-and-rerank": "hybrid-rrf-version-governance.svg",
+        "human-approval-proposal-freeze-and-idempotency": "hitl-proposal-hash-lock.svg",
+        "opentelemetry-tracing-caching-and-degradation": "otel-span-and-fallback.svg",
+    }
+    for slug, svg_name in illustrated.items():
+        html_text = (out / f"writing/{slug}/index.html").read_text(encoding="utf-8")
+        assert f'src="/shots/{svg_name}?v=' in html_text
+        assert 'width="840"' in html_text
 
     # 文章索引：系列与单篇/小记分组展示；sitemap 包含系列目录
     writing_idx = (out / "writing/index.html").read_text(encoding="utf-8")

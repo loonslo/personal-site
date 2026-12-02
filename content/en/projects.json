@@ -36,18 +36,21 @@
   {
     "slug": "langchain-learning",
     "name": "AI Application Development Study Repo",
-    "summary": "Learning notes and milestone projects in AI application development: LangChain, RAG, LangGraph, evaluation, and engineering practice.",
+    "summary": "Production-oriented AI application engineering curriculum and FinOps prototype covering host guardrails, Hybrid RAG, LangGraph approval locks, MCP RBAC, layered evals, and OpenTelemetry.",
     "status": "open",
     "link": {
-      "type": "external",
+      "type": "page"
+    },
+    "app": {
       "href": "https://github.com/loonslo/langchain-learning",
-      "label": "GitHub"
+      "label": "View GitHub repository",
+      "short_label": "GitHub"
     },
     "tags": [
-      "LangChain",
-      "RAG",
+      "AI Engineering",
+      "Hybrid RAG",
       "LangGraph",
-      "Evaluation"
+      "Evals & OTel"
     ]
   },
   {

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 340" width="100%" height="100%">
+  <defs>
+    <style>
+      .card { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; rx: 8px; }
+      .sub-box { fill: #f8fafc; stroke: #e2e8f0; stroke-width: 1; rx: 6px; }
+      .accent-box { fill: #fdf2f2; stroke: #fecaca; stroke-width: 1; rx: 6px; }
+      .ok-box { fill: #f0fdf4; stroke: #bbf7d0; stroke-width: 1; rx: 6px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; font-weight: 600; fill: #0f172a; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #334155; }
+      .desc { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #64748b; }
+      .code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px; fill: #475569; }
+      .accent-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #b5442c; }
+      .ok-txt { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #166534; }
+      .line { stroke: #94a3b8; stroke-width: 1.5; fill: none; }
+      .head { fill: #94a3b8; }
+      @media (prefers-color-scheme: dark) {
+        .card { fill: #18191c; stroke: #2e3440; }
+        .sub-box { fill: #1e222b; stroke: #2a303c; }
+        .accent-box { fill: #2b1d1d; stroke: #5c2828; }
+        .ok-box { fill: #19271f; stroke: #22543d; }
+        .title { fill: #f8fafc; }
+        .sub { fill: #e2e8f0; }
+        .desc { fill: #94a3b8; }
+        .code { fill: #cbd5e1; }
+        .accent-txt { fill: #f87171; }
+        .ok-txt { fill: #4ade80; }
+        .line { stroke: #64748b; }
+        .head { fill: #64748b; }
+      }
+    </style>
+  </defs>
+
+  <!-- Column 1: Query + Version Gate -->
+  <g transform="translate(16, 20)">
+    <rect width="196" height="300" class="card" />
+    <text x="16" y="34" class="title">1. 查询与版本过滤</text>
+    <text x="16" y="54" class="desc">先剔除废止制度，再召回</text>
+
+    <rect x="14" y="74" width="168" height="88" class="sub-box" />
+    <text x="22" y="96" class="sub">两类真实检索意图</text>
+    <text x="22" y="118" class="desc">精确编号：MEAL-02</text>
+    <text x="22" y="138" class="desc">口语提问：晚上加班吃夜宵</text>
+
+    <rect x="14" y="176" width="168" height="108" class="accent-box" />
+    <text x="22" y="198" class="accent-txt">版本失效防线</text>
+    <text x="22" y="218" class="desc">按 clause_code 软删除</text>
+    <text x="22" y="238" class="code" style="font-size:10px">v1 (2024): active=False</text>
+    <text x="22" y="258" class="ok-txt">v2 (2026): 仅此版保留索引</text>
+  </g>
+
+  <!-- Split arrows -->
+  <path d="M 212 118 L 242 96" class="line" />
+  <polygon points="240,92 248,93 243,100" class="head" />
+  <path d="M 212 220 L 242 244" class="line" />
+  <polygon points="243,240 248,247 240,248" class="head" />
+
+  <!-- Column 2: Dual Retrieval Paths -->
+  <g transform="translate(248, 20)">
+    <rect width="232" height="140" class="card" />
+    <text x="16" y="34" class="title">2a. BM25 稀疏检索路</text>
+    <text x="16" y="54" class="desc">精确词表与条款编号匹配</text>
+    <rect x="14" y="68" width="204" height="58" class="sub-box" />
+    <text x="22" y="90" class="desc">对低频词、单号/代码敏感</text>
+    <text x="22" y="110" class="code">Top-1: MEAL-02 (v2)</text>
+  </g>
+
+  <g transform="translate(248, 180)">
+    <rect width="232" height="140" class="card" />
+    <text x="16" y="34" class="title">2b. Dense 向量语义路</text>
+    <text x="16" y="54" class="desc">同义词与口语转述泛化</text>
+    <rect x="14" y="68" width="204" height="58" class="sub-box" />
+    <text x="22" y="90" class="desc">匹配“夜宵”与“延时误餐补贴”</text>
+    <text x="22" y="110" class="code">余弦方向对齐，不依赖字面重合</text>
+  </g>
+
+  <!-- Merge arrows -->
+  <path d="M 480 96 L 510 154" class="line" />
+  <polygon points="512,150 513,158 506,154" class="head" />
+  <path d="M 480 244 L 510 186" class="line" />
+  <polygon points="506,186 513,182 512,190" class="head" />
+
+  <!-- Column 3: RRF Fusion -->
+  <g transform="translate(514, 20)">
+    <rect width="310" height="300" class="card" />
+    <text x="16" y="34" class="title">3. RRF 倒数排序融合与输出</text>
+    <text x="16" y="54" class="desc">按名次融合，避免量纲失衡</text>
+
+    <rect x="14" y="74" width="282" height="84" class="sub-box" />
+    <text x="22" y="96" class="sub">倒数排名公式 (k = 60)</text>
+    <text x="22" y="118" class="code">RRF(d) = Σ 1 / (60 + rank_m(d))</text>
+    <text x="22" y="140" class="desc">不直接相加 BM25 实数与余弦 [-1, 1]</text>
+
+    <rect x="14" y="172" width="282" height="112" class="ok-box" />
+    <text x="22" y="194" class="ok-txt">双路共识条文稳居榜首</text>
+    <text x="22" y="216" class="desc">• 双路第 1 名：2 / 61 ≈ 0.0328</text>
+    <text x="22" y="236" class="desc">• 单路第 1 名：1 / 61 ≈ 0.0164</text>
+    <text x="22" y="258" class="desc">返回有效版本片段，杜绝 30/50 元混答</text>
+  </g>
+</svg>
