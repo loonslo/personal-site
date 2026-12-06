@@ -1,9 +1,10 @@
 ---
 project_id: personal-site
-updated: 2026-12-02
+updated: 2026-12-06
 status: active
 overview: 纯静态个人博客与产品导航，记录 AI 应用、软件开发和个人产品的用途及验证过程；支持中英文与单语文章。
-progress: 2026-12-02 补全 langchain-learning 双语项目页与系列配图：将项目列表中的“AI 应用开发学习仓库”升级为站内中英文详情页（保留 GitHub 仓库入口与 22 讲/FinOps 离线验证边界）；从 ai-app-engineering 历史提交 c40d99e 迁移 feedback-pipeline-division.svg 与独立文章《一个需求里，哪些步骤适合交给模型》（2026-12-02），并为 1.1/1.2/3.2/4.4/6.4 五篇系列重点章节绘制浅/深色自适应架构 SVG 配图；本机最后一次编辑后 build.py check（59 页、0 断链）、pytest（99 passed in 19.04s）与 Playwright 17 路由浅/深色桌面及移动检查通过，已审阅 6 张 SVG 与项目页渲染截图无叠字截断；待提交推送 main 并核实 halfopen.dev 与 personal-site-baikai 线上部署（Safari/Firefox/真机与外链/禁用词未测）。
+progress: 2026-12-06 完成全站现代版式与交互质感精修：更新 DESIGN.md，在不新增色相的前提下派生浅/深色表面色与轻阴影；实现粘性半透明页眉、胶囊语言/外链/主操作按钮、首页最近文章胶囊条、三列浮层产品卡（含看板点阵图）、圆角流程卡片、1120px 齐平文章与系列目录、代码块/引用/表格/粘性联系卡片质感，以及文章顶部阅读进度条（site.js）；本机最后一次编辑后 build.py check（59 页、0 断链，styles.css 30,400 B）、pytest（99 passed in 18.79s）与 Playwright 17 路由及 9 张渲染截图审阅通过；待推送 main 并核实 halfopen.dev 与 personal-site-baikai 线上部署（Safari/Firefox/真机与外链/禁用词未测）。
+  2026-12-02 补全 langchain-learning 双语项目页与系列配图并发布双域名（ee9f995）：升级站内中英文项目详情页，迁移 feedback-pipeline-division.svg 与《一个需求里，哪些步骤适合交给模型》（2026-12-02），并为 1.1/1.2/3.2/4.4/6.4 五篇系列章节绘制自适应架构 SVG；99 项 pytest、59 页站内链接检查及 Playwright 检查通过，halfopen.dev 与 personal-site-baikai（dpl_H2cFLM1C24Ss8aV3v2mekFk7Qj98）均已 READY 并核对线上 200 响应（Safari/Firefox/真机与外链/禁用词未测）。
   2026-11-30 同步 ai-app-engineering 最新 22 篇课程大纲（1.1–7.3）并发布上线：更新 17 篇既有正文、新增 1.1/3.1/6.2/7.2/7.3 共 5 篇并移除 5 篇旧稿（在 vercel.json 配置带/不带尾斜杠 308 永久重定向），转换 3.1/3.2/4.4 公式为可读文本；99 项 pytest（19.29s）、56 页站内链接检查及 Playwright 检查通过，halfopen.dev 与 personal-site-baikai 均已部署 READY 并核对线上 22 篇目录及重定向响应（Safari/Firefox/真机与外链/禁用词未测）。
   同日完成页面性能、语义与全站版式全面优化并发布上线（447cdbc）：压缩 og-image.png（404 KB→198 KB）与图标、生成无损 WebP 及全站静态资源 `?v=` 长缓存；统一全站 1120px 版心与文章页左缘对齐、主副标题层级、去灰底系列条、半月分隔线、无边框行内代码、阅读时长/目录高亮/代码复制及 BlogPosting/BreadcrumbList 结构化数据；halfopen.dev 与 personal-site-baikai 均已 READY（Safari/Firefox/真机与外链/禁用词未测）。
   2026-11-29 从第一性原则重构文章时间顺序与系列展示：首屏「最近写的」取全站最新非小记文章并显示日期，首页按最新更新日期把「系列教程」排在「文章」之前，系列卡片增加更新日期与最新章节直达入口，系列目录页改为按发布时间倒序展示（保留「从第一篇开始」按钮与正文章节正序上下篇）；同时完成文章板块字体与版心精修（已于 c225464 部署上线，本次调整待提交推送并复核线上）。
@@ -20,6 +21,7 @@ progress: 2026-12-02 补全 langchain-learning 双语项目页与系列配图：
   Console 收录观察和中国大陆可达性未验证。此前部署与产品业务结果为历史验收。
 next: 补充 Safari/Firefox/真机视觉验收；观察 Google 对新标题与新项目页的收录（2～4 周）；补充小红书主页与 SITE_BLOCKLIST；子站访问计数方式待定（用户决定先不做）；中国大陆网络下的可达性仍待测；用真人做 5 秒与 30 秒测试。
 evidence:
+- docs/acceptance/2026-12-06-modern-ui-refinement.md
 - docs/acceptance/2026-12-02-project-page-and-article-diagrams.md
 - docs/acceptance/2026-11-30-course-curriculum-sync.md
 - docs/acceptance/2026-11-30-page-optimization.md
@@ -70,6 +72,11 @@ evidence:
 # 半開个人站 · 项目概览与进度
 
 本页是本项目的概览与进度摘要。更新进度时先核对证据文件及实际验收；任务细节仍以项目原有的 TASKS、ROADMAP 或验收记录为准。只根据有证据的变化修改状态与日期；未验证事项保留“待核实”，不把文件存在或 Git 改动当作完成。
+
+## 2026-12-06 全站现代版式与交互质感精修
+
+- **样式与布局**：重构 [static/styles.css](static/styles.css)（压缩后 `30,400 B`）并同步 [DESIGN.md](DESIGN.md)，引入 `--surface` 与 `--shadow-sm` / `--shadow-md`、粘性半透明页眉、胶囊控件与主按钮、首页精选产品浮层卡片、无换行断线的 `.flow` 步骤卡、文章索引齐平 `1120px` 主版心，以及引用/表格/代码/侧栏的统一质感。
+- **渐进交互与本机验收**：[static/site.js](static/site.js) 新增文章顶部阅读进度条；最后一次编辑后 `py -3 build.py check` 构建 **59 页**（0 断链/0 禁用词命中）、`py -3 -m pytest -q` **99 passed in 18.79s**、Playwright 17 路由浅/深色检查与 9 张界面截图审阅通过。详见 [docs/acceptance/2026-12-06-modern-ui-refinement.md](docs/acceptance/2026-12-06-modern-ui-refinement.md)。
 
 ## 2026-12-02 项目详情页升级与课程配图补全
 

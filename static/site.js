@@ -87,6 +87,35 @@
     });
   }
 
+  // 阅读进度条（文章页渐进增强，无 JS 不影响阅读）
+  if (
+    document.body &&
+    document.body.classList &&
+    document.body.classList.contains("is-post") &&
+    typeof document.body.append === "function" &&
+    typeof window.requestAnimationFrame === "function"
+  ) {
+    const bar = document.createElement("div");
+    bar.className = "read-progress";
+    bar.setAttribute("aria-hidden", "true");
+    document.body.append(bar);
+    let ticking = false;
+    const syncProgress = () => {
+      ticking = false;
+      const max = Math.max(1, root.scrollHeight - window.innerHeight);
+      const ratio = Math.min(1, Math.max(0, window.scrollY / max));
+      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    };
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(syncProgress);
+    };
+    syncProgress();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+  }
+
   // 意图预取：鼠标悬停约 65ms、手指按下或键盘聚焦到链接时，同源页面先预取，
   // 跨域的链接（各子站）先预连接；真正点下去时，Chrome/Edge 直接用这份缓存或已建好的连接。
   // 省流量模式、2G 和已处理过的地址跳过；同源 prefetch 最多 8 条；失败不影响正常跳转。
