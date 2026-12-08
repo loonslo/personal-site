@@ -19,4 +19,6 @@
 
 ## 生产验收
 
-生产域名为 halfopen.dev 和 baikai.site，两站随 origin/main 更新。正式回读待执行。
+- 发布提交 `e87cf1588351ce427836ac308bba682f5c52e439` 已快进推送至 `origin/main`；[GitHub Actions CI](https://github.com/loonslo/personal-site/actions/runs/48013970076) 通过。
+- 2026-12-08 [主站课程目录](https://halfopen.dev/writing/series/rag-evaluation/) 及 5 篇正文、首页、文章索引均返回 200；核对了课程链接、标题、正文上下篇和图片路径。5 张线上 PNG 的 SHA-256 与仓库文件一致；主站 `/version.json` 回读为发布提交。
+- 同日确认 `baikai.site` 的对应 8 个入口都以 301 跳到 `halfopen.dev` 同路径，最终返回 200。生产验收以公开域名响应为准。

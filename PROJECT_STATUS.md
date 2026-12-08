@@ -3,7 +3,7 @@ project_id: personal-site
 updated: 2026-12-08
 status: active
 overview: 纯静态个人博客与产品导航，记录 AI 应用、软件开发和个人产品的用途及验证过程；支持中英文与单语文章。
-progress: 2026-12-08 整理《RAG 分层评测入门》中文五课和五张教学图，本地构建、站点测试、Chromium 多宽度和双主题检查、讲义离线模拟成绩复算均通过。生产回读待确认；Safari、Firefox、真机、真人阅读测试未执行。
+progress: 2026-12-08 《RAG 分层评测入门》中文五课和五张教学图已发布。本地构建、站点测试、Chromium 多宽度与双主题检查、讲义离线模拟成绩复算和 GitHub Actions 通过。主站首页、文章索引、系列目录和五篇正文线上回读通过，五张图与仓库一致，旧域名同路径跳转有效。Safari、Firefox、真机、真人阅读测试未执行。
   历史记录：2026-12-06 完成全站现代版式与交互质感精修。更新 DESIGN.md，完善粘性页眉、首页精选产品、文章与系列目录、代码块、表格、联系卡片和阅读进度条。当天本地 59 页构建、99 项站点测试及 Chromium 检查通过。
   2026-12-02 补全 langchain-learning 双语项目页与系列配图并发布双域名（ee9f995）：升级站内中英文项目详情页，迁移 feedback-pipeline-division.svg 与《一个需求里，哪些步骤适合交给模型》（2026-12-02），并为 1.1/1.2/3.2/4.4/6.4 五篇系列章节绘制自适应架构 SVG；99 项 pytest、59 页站内链接检查及 Playwright 检查通过，halfopen.dev 与 personal-site-baikai（dpl_H2cFLM1C24Ss8aV3v2mekFk7Qj98）均已 READY 并核对线上 200 响应（Safari/Firefox/真机与外链/禁用词未测）。
   2026-11-30 同步 ai-app-engineering 最新 22 篇课程大纲（1.1–7.3）并发布上线：更新 17 篇既有正文、新增 1.1/3.1/6.2/7.2/7.3 共 5 篇并移除 5 篇旧稿（在 vercel.json 配置带/不带尾斜杠 308 永久重定向），转换 3.1/3.2/4.4 公式为可读文本；99 项 pytest（19.29s）、56 页站内链接检查及 Playwright 检查通过，halfopen.dev 与 personal-site-baikai 均已部署 READY 并核对线上 22 篇目录及重定向响应（Safari/Firefox/真机与外链/禁用词未测）。
