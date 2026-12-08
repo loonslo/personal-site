@@ -229,7 +229,7 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
             assert (out / f"{locale}writing/{slug}/index.html").exists()
         assert not (out / f"{locale}writing/ui-testing-ten-years/index.html").exists()
         feed = (out / f"{locale}feed.xml").read_text(encoding="utf-8")
-        assert feed.count("<entry>") == (6 if locale else 31)
+        assert feed.count("<entry>") == (6 if locale else 36)
         assert "ui-testing-ten-years" not in feed
     index = (out / "index.html").read_text(encoding="utf-8")
     assert "文章" in index.split("<main")[0]
@@ -243,8 +243,8 @@ def test_build_outputs_pages_and_skips_drafts(tmp_path: Path) -> None:
     assert "写开发过程" in index
     assert 'class="hero__job"' not in index
     hero = index.split('<section class="hero">')[1].split('</section>')[0]
-    assert 'href="/writing/task-decomposition-rules-vs-llm/"' in hero
-    assert "2026.12.02" in hero
+    assert 'href="/writing/rag-evaluation-1/"' in hero
+    assert "2026.12.08" in hero
     assert 'class="scroll"' not in index
     # 个人介绍右侧是 tagline 的两行竖排小字加一方印（背后的月由 CSS 绘制），没有旧版的大题名
     assert _couplet_lines(hero) == ["花看半开", "酒饮微醉"]
@@ -688,9 +688,9 @@ def test_ai_app_engineering_series_builds_22_chapters_and_keeps_home_clean(tmp_p
     assert 'href="/writing/first-ai-app-host-boundaries/"' in series_page.split('class="project-actions"')[1].split("</p>")[0]
     assert "第 1.1 篇" in series_page and "第 7.3 篇" in series_page
 
-    # 首页：独立文章不被 22 篇挤出，且按最新日期排序（独立文章 2026.12.02 排在系列 2026.11.30 前）；英文页不生成空系列区块
+    # 首页：新系列按最新日期排在独立文章前，独立文章仍有自己的区块。
     home = (out / "index.html").read_text(encoding="utf-8")
-    assert home.index('id="writing"') < home.index('id="series"')
+    assert home.index('id="series"') < home.index('id="writing"')
     writing_block = home.split('id="writing"')[1].split('</section>')[0]
     assert "/writing/first-ai-app-host-boundaries/" not in writing_block
     assert "/writing/task-decomposition-rules-vs-llm/" in writing_block

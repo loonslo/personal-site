@@ -1,5 +1,10 @@
 [
   {
+    "slug": "rag-evaluation",
+    "title": "RAG 分层评测入门",
+    "summary": "跟着一个答错面试改期问题的客服，从找错、出题、查资料、给回答打分，一直练到判断新版能不能上线。五课都有图和小练习，从零开始。"
+  },
+  {
     "slug": "ai-app-engineering",
     "title": "生产级 AI 应用开发",
     "summary": "从复合 AI 系统宿主护栏、SSE 取消与 Pydantic/Decimal 校验出发，覆盖工作流与异步限流、BM25/混合 RAG 权限检索、原生 Tool Loop、MCP、LangGraph 人审防线、ScriptedLM 离线评测、OTel 控本与毕业答辩的 22 篇实战教程。",
